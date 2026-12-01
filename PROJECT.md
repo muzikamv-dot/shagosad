@@ -4458,3 +4458,13 @@ eturn, а сбор живёт в отдельном колбэке Listener.onCo
 - Draft `2064993839`: APK загружен, 9 скриншотов 1080×1920 загружены, commit →
   **MODERATION**, sendToModer `2026-12-01T08:20:59.190`. 11.131 остаётся ACTIVE.
   GitHub не трогала — там `v11.130`.
+- **GitHub-релиз v11.140 (1.12.2026, 12:45 мск, по команде «сделай релиз на гитхаб тоже»):**
+  store-сборка `out-pc\ShagoSad.apk`, SHA-256
+  `D5810C9A181D1C92F4A6031B1E4402D1350AB3E1D53A0150947037E698B0FA2F`, 9 654 927 байт,
+  versionCode 324 / versionName 11.140, подпись `fdf6f3e7…`. `main` на `98c9cec`,
+  https://github.com/muzikamv-dot/shagosad/releases/tag/v11.140, в релизе APK 9 654 927 Б,
+  обе ссылки (releases/latest и raw/main/dist) отдают файл с совпавшим хешем.
+- **Расхождение магазин/GitHub на этот час:** на GitHub 11.140 `published`, в RuStore 11.140
+  всё ещё `MODERATION` (11.131 ACTIVE) — пока модерация не пройдёт, магазин позади GitHub.
+  Это следствие прямой команды владельца; по правилу «магазин никогда не отстаёт от GitHub»
+  дальше ничего на GitHub не выпускаю, пока магазин догонит.
