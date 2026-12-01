@@ -6,8 +6,9 @@ import android.graphics.drawable.Drawable;
 /**
  * Новогодний ивент: адвент-календарь из 31 окошка и ёлка, которую игрок наряжает сам.
  *
- * Пока идёт разработка (до первого релиза ивента) даты НЕ проверяются: все окошки
- * доступны всегда. Дата-гейт включим позже — 1 декабря … 31 января.
+ * Окошки открываются по датам: 1 декабря доступно первое, 2 декабря — два и так дальше,
+ * с 31 декабря доступны все. Пропущенные дни не сгорают — их открывают в любой момент.
+ * Даты не проверяются только в тестовых режимах (`PREF_FORCE_EVENT`, `PREF_MODE = 1`).
  */
 public final class NewYear {
 
@@ -63,6 +64,49 @@ public final class NewYear {
             if ((game.nyMask & (1 << i)) != 0) n++;
         }
         return n;
+    }
+
+    // ---- даты: окошко дня открывается в свой день ----
+
+    /** В тестовом режиме даты не проверяются и открыть можно всё. */
+    public static boolean datesIgnored(Context ctx) {
+        if (ctx == null) return false;
+        if (Steps.prefs(ctx).getBoolean(PREF_FORCE_EVENT, false)) return true;
+        return mode(ctx) == 1;
+    }
+
+    /** Сколько окошек уже доступно по календарю: 1 декабря — одно, 2 декабря — два и т.д. */
+    public static int availableDays() {
+        long now = System.currentTimeMillis();
+        long st = start();
+        if (now < st) return 0;
+        long days = (now - st) / 86400000L + 1;
+        if (days < 1) return 1;
+        return (int) Math.min(DAYS, days);
+    }
+
+    /** Можно ли сейчас открыть окошко дня. */
+    public static boolean isAvailable(Context ctx, int day) {
+        if (day < 1 || day > DAYS) return false;
+        if (datesIgnored(ctx)) return true;
+        return day <= availableDays();
+    }
+
+    private static final String[] MONTHS = {
+            "января", "февраля", "марта", "апреля", "мая", "июня",
+            "июля", "августа", "сентября", "октября", "ноября", "декабря"
+    };
+
+    /** Дата окошка дня: «5 декабря». */
+    public static String dayLabel(int day) {
+        return day + " декабря";
+    }
+
+    /** Сегодняшняя дата по часам телефона: «1 декабря». */
+    public static String todayLabel() {
+        java.util.Calendar c = java.util.Calendar.getInstance();
+        return c.get(java.util.Calendar.DAY_OF_MONTH) + " "
+                + MONTHS[c.get(java.util.Calendar.MONTH)];
     }
 
     /** Открыто ли украшение хоть каким-то окошком. */

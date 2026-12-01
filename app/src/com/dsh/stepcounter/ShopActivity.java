@@ -176,7 +176,7 @@ public class ShopActivity extends Activity {
         av.setStyle(game.avatarStyle, game.avatarPalette);
         av.setNick(game.nick);
         av.setFrame(id);
-        LinearLayout.LayoutParams ap = new LinearLayout.LayoutParams(dp(72), dp(72));
+        LinearLayout.LayoutParams ap = new LinearLayout.LayoutParams(dp(85), dp(85));
         ap.rightMargin = dp(12);
         row.addView(av, ap);
 

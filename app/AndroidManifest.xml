@@ -1,32 +1,32 @@
 <?xml version="1.0" encoding="utf-8"?>
 <manifest xmlns:android="http://schemas.android.com/apk/res/android"
     package="com.dsh.stepcounter"
-    android:versionCode="314"
-    android:versionName="11.130">
+    android:versionCode="324"
+    android:versionName="11.140">
 
-    <!-- доступ к счётчику шагов -->
+    <!-- РґРѕСЃС‚СѓРї Рє СЃС‡С‘С‚С‡РёРєСѓ С€Р°РіРѕРІ -->
     <uses-permission android:name="android.permission.ACTIVITY_RECOGNITION" />
 
-    <!-- реальная погода для сцены в саду: open-meteo по координатам -->
+    <!-- СЂРµР°Р»СЊРЅР°СЏ РїРѕРіРѕРґР° РґР»СЏ СЃС†РµРЅС‹ РІ СЃР°РґСѓ: open-meteo РїРѕ РєРѕРѕСЂРґРёРЅР°С‚Р°Рј -->
     <uses-permission android:name="android.permission.INTERNET" />
     <uses-permission android:name="android.permission.ACCESS_NETWORK_STATE" />
     <uses-permission android:name="android.permission.ACCESS_COARSE_LOCATION" />
 
-    <!-- постоянная работа в фоне -->
+    <!-- РїРѕСЃС‚РѕСЏРЅРЅР°СЏ СЂР°Р±РѕС‚Р° РІ С„РѕРЅРµ -->
     <uses-permission android:name="android.permission.FOREGROUND_SERVICE" />
     <uses-permission android:name="android.permission.FOREGROUND_SERVICE_HEALTH" />
     <uses-permission android:name="android.permission.POST_NOTIFICATIONS" />
 
-    <!-- автозапуск после перезагрузки -->
+    <!-- Р°РІС‚РѕР·Р°РїСѓСЃРє РїРѕСЃР»Рµ РїРµСЂРµР·Р°РіСЂСѓР·РєРё -->
     <uses-permission android:name="android.permission.RECEIVE_BOOT_COMPLETED" />
     <uses-permission android:name="android.permission.VIBRATE" />
     <uses-permission android:name="android.permission.WRITE_EXTERNAL_STORAGE"
         android:maxSdkVersion="28" />
     <uses-permission android:name="android.permission.SCHEDULE_EXACT_ALARM" />
 
-    <!-- исключение из оптимизации батареи больше не запрашиваем:
-         Play Protect принимал это за подозрительное поведение.
-         Пользователь может выставить вручную в настройках системы. -->
+    <!-- РёСЃРєР»СЋС‡РµРЅРёРµ РёР· РѕРїС‚РёРјРёР·Р°С†РёРё Р±Р°С‚Р°СЂРµРё Р±РѕР»СЊС€Рµ РЅРµ Р·Р°РїСЂР°С€РёРІР°РµРј:
+         Play Protect РїСЂРёРЅРёРјР°Р» СЌС‚Рѕ Р·Р° РїРѕРґРѕР·СЂРёС‚РµР»СЊРЅРѕРµ РїРѕРІРµРґРµРЅРёРµ.
+         РџРѕР»СЊР·РѕРІР°С‚РµР»СЊ РјРѕР¶РµС‚ РІС‹СЃС‚Р°РІРёС‚СЊ РІСЂСѓС‡РЅСѓСЋ РІ РЅР°СЃС‚СЂРѕР№РєР°С… СЃРёСЃС‚РµРјС‹. -->
 
     <uses-feature android:name="android.hardware.sensor.stepcounter" android:required="false" />
 
@@ -45,7 +45,7 @@
             android:name=".ConsentActivity"
             android:exported="true"
             android:screenOrientation="portrait"
-            android:label="ШагоСад">
+            android:label="РЁР°РіРѕРЎР°Рґ">
             <intent-filter>
                 <action android:name="android.intent.action.MAIN" />
                 <category android:name="android.intent.category.LAUNCHER" />
@@ -56,90 +56,90 @@
             android:name=".AchievementActivity"
             android:exported="false"
             android:screenOrientation="portrait"
-            android:label="Достижение"
+            android:label="Р”РѕСЃС‚РёР¶РµРЅРёРµ"
             android:theme="@android:style/Theme.Material.NoActionBar" />
 
         <activity
             android:name=".NewYearActivity"
             android:exported="false"
             android:screenOrientation="portrait"
-            android:label="Ёлка" />
+            android:label="РЃР»РєР°" />
 
         <activity
             android:name=".ShopActivity"
             android:exported="false"
             android:screenOrientation="portrait"
-            android:label="Магазин"
+            android:label="РњР°РіР°Р·РёРЅ"
             android:theme="@android:style/Theme.Material.NoActionBar" />
 
         <activity
             android:name=".OnboardingActivity"
             android:exported="false"
             android:screenOrientation="portrait"
-            android:label="Сад шагов"
+            android:label="РЎР°Рґ С€Р°РіРѕРІ"
             android:theme="@android:style/Theme.Material.NoActionBar" />
 
         <activity
             android:name=".AchievementsActivity"
             android:exported="false"
             android:screenOrientation="portrait"
-            android:label="Достижения" />
+            android:label="Р”РѕСЃС‚РёР¶РµРЅРёСЏ" />
 
         <activity
             android:name=".StatsActivity"
             android:exported="false"
             android:screenOrientation="portrait"
-            android:label="Статистика"
+            android:label="РЎС‚Р°С‚РёСЃС‚РёРєР°"
             android:theme="@android:style/Theme.Material.NoActionBar" />
 
         <activity
             android:name=".ChangelogActivity"
             android:exported="false"
             android:screenOrientation="portrait"
-            android:label="История" />
+            android:label="РСЃС‚РѕСЂРёСЏ" />
 
         <activity
             android:name=".CollectionActivity"
             android:exported="false"
             android:screenOrientation="portrait"
-            android:label="Коллекция" />
+            android:label="РљРѕР»Р»РµРєС†РёСЏ" />
 
         <activity
             android:name=".InventoryActivity"
             android:exported="false"
             android:screenOrientation="portrait"
-            android:label="Инвентарь" />
+            android:label="РРЅРІРµРЅС‚Р°СЂСЊ" />
 
         <activity
             android:name=".FriendsActivity"
             android:exported="false"
             android:screenOrientation="portrait"
-            android:label="Друзья" />
+            android:label="Р”СЂСѓР·СЊСЏ" />
 
         <activity
             android:name=".PrivacyActivity"
             android:exported="false"
             android:screenOrientation="portrait"
-            android:label="Конфиденциальность" />
+            android:label="РљРѕРЅС„РёРґРµРЅС†РёР°Р»СЊРЅРѕСЃС‚СЊ" />
 
         <activity
             android:name=".RankingActivity"
             android:exported="false"
             android:screenOrientation="portrait"
-            android:label="Рейтинги" />
+            android:label="Р РµР№С‚РёРЅРіРё" />
 
         <activity
             android:name=".GalleryActivity"
             android:exported="false"
             android:screenOrientation="portrait"
-            android:label="Гербарий"
+            android:label="Р“РµСЂР±Р°СЂРёР№"
             android:theme="@android:style/Theme.Material.NoActionBar" />
 
         <activity
             android:name=".SettingsActivity"
             android:exported="false"
             android:screenOrientation="portrait"
-            android:label="Настройки"
+            android:label="РќР°СЃС‚СЂРѕР№РєРё"
             android:theme="@android:style/Theme.Material.NoActionBar" />
 
         <service

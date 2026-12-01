@@ -292,7 +292,7 @@ public class RankingActivity extends android.app.Activity {
             try { av.setArtIndex(Integer.parseInt(f.avatar)); } catch (Exception ignored) { }
         }
         av.setFrame(f.frame);
-        LinearLayout.LayoutParams alp = new LinearLayout.LayoutParams(dp(64), dp(64));
+        LinearLayout.LayoutParams alp = new LinearLayout.LayoutParams(dp(75), dp(75));
         alp.rightMargin = dp(14);
         head.addView(av, alp);
 
@@ -388,7 +388,7 @@ public class RankingActivity extends android.app.Activity {
         av.setOnClickListener(new View.OnClickListener() {
             @Override public void onClick(View v) { showPlayerCard(place, f); }
         });
-        LinearLayout.LayoutParams alp = new LinearLayout.LayoutParams(dp(44), dp(44));
+        LinearLayout.LayoutParams alp = new LinearLayout.LayoutParams(dp(52), dp(52));
         alp.leftMargin = dp(8);
         alp.rightMargin = dp(12);
         card.addView(av, alp);

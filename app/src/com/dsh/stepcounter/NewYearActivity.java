@@ -33,7 +33,8 @@ import java.util.Random;
  * Экран новогоднего ивента: фон, снег, ёлка на сугробе, адвент-календарь и
  * перетаскивание украшений на ёлку.
  *
- * Пока идёт разработка — даты не проверяются, окошки открываются любые.
+ * Адвент по датам: окошко дня открывается в свой день, пропущенные не сгорают.
+ * В тестовом режиме (флаг «ивент включён») открываются все.
  */
 public class NewYearActivity extends Activity {
 
@@ -43,6 +44,8 @@ public class NewYearActivity extends Activity {
     private TextView adventButton;
     private FrameLayout adventOverlay;
     private TextView adventCounter;
+    private final LinearLayout[] adventCells = new LinearLayout[NewYear.DAYS + 1];
+    private TextView adventHint;
     private FrameLayout trayLayer;
     private int adventCellPx;
     private LinearLayout trayHolder;
@@ -314,12 +317,18 @@ public class NewYearActivity extends Activity {
         card.addView(sc, new LinearLayout.LayoutParams(
                 ViewGroup.LayoutParams.MATCH_PARENT, gridH));
 
+        adventHint = new TextView(this);
+        adventHint.setTextSize(11.5f);
+        adventHint.setTextColor(0x8CBFD2EA);
+        adventHint.setGravity(Gravity.CENTER);
+        adventHint.setPadding(0, dp(12), 0, dp(4));
+        card.addView(adventHint);
+
         TextView hint = new TextView(this);
         hint.setText("Нажми на окошко — украшение упадёт в коробку");
-        hint.setTextSize(11.5f);
+        hint.setTextSize(11);
         hint.setTextColor(0x66BFD2EA);
         hint.setGravity(Gravity.CENTER);
-        hint.setPadding(0, dp(12), 0, 0);
         card.addView(hint);
 
         FrameLayout.LayoutParams lp = new FrameLayout.LayoutParams(
@@ -343,12 +352,19 @@ public class NewYearActivity extends Activity {
         cell.setOrientation(LinearLayout.VERTICAL);
         cell.setGravity(Gravity.CENTER);
         cell.setClickable(true);
+        adventCells[day] = cell;
         updateCell(cell, day);
         cell.setOnClickListener(new View.OnClickListener() {
             @Override public void onClick(View v) {
                 if (NewYear.isOpen(game, day)) {
                     Toast.makeText(NewYearActivity.this,
                             "Окошко " + day + " уже открыто", Toast.LENGTH_SHORT).show();
+                    return;
+                }
+                if (!NewYear.isAvailable(NewYearActivity.this, day)) {
+                    Toast.makeText(NewYearActivity.this,
+                            "Окошко дня откроется " + NewYear.dayLabel(day),
+                            Toast.LENGTH_SHORT).show();
                     return;
                 }
                 NewYear.open(game, day);
@@ -367,17 +383,18 @@ public class NewYearActivity extends Activity {
 
     private void updateCell(LinearLayout cell, int day) {
         boolean open = NewYear.isOpen(game, day);
+        boolean locked = !open && !NewYear.isAvailable(this, day);
         GradientDrawable bg = new GradientDrawable();
         bg.setCornerRadius(dp(16));
-        bg.setColor(open ? 0xFF1E3358 : 0xFF16203A);
-        bg.setStroke(dp(1), open ? 0xFF5C88C8 : 0xFF2A3A5C);
+        bg.setColor(open ? 0xFF1E3358 : (locked ? 0xFF0E1523 : 0xFF16203A));
+        bg.setStroke(dp(1), open ? 0xFF5C88C8 : (locked ? 0xFF1C2739 : 0xFF2A3A5C));
         cell.setBackground(bg);
         cell.removeAllViews();
 
         TextView num = new TextView(this);
         num.setText(String.valueOf(day));
         num.setTextSize(17);
-        num.setTextColor(open ? 0xFFEAF2FF : 0xFF7D8CA8);
+        num.setTextColor(open ? 0xFFEAF2FF : (locked ? 0xFF41536F : 0xFF7D8CA8));
         num.setGravity(Gravity.CENTER);
         cell.addView(num);
 
@@ -387,22 +404,53 @@ public class NewYearActivity extends Activity {
             if (d != null) icon.setImageDrawable(d);
             icon.setScaleType(ImageView.ScaleType.FIT_CENTER);
             cell.addView(icon, new LinearLayout.LayoutParams(dp(42), dp(42)));
+        } else if (locked) {
+            TextView snow = new TextView(this);
+            snow.setText("❄");
+            snow.setTextSize(12);
+            snow.setTextColor(0xFF2C3B55);
+            snow.setGravity(Gravity.CENTER);
+            cell.addView(snow);
         }
     }
 
     private void updateAdventCounter() {
         if (adventCounter != null) {
             adventCounter.setText("Открыто " + NewYear.openedCount(game) + " из " + NewYear.DAYS
-                    + " · пока без дат, можно открыть все");
+                    + adventTail());
+        }
+        if (adventHint != null) {
+            if (NewYear.datesIgnored(this)) {
+                adventHint.setText("Тест: даты не проверяются, можно открыть все");
+            } else if (NewYear.availableDays() >= NewYear.DAYS) {
+                adventHint.setText("Все окошки открыты — можно выбрать любое");
+            } else if (NewYear.availableDays() <= 0) {
+                adventHint.setText("Адвент начнётся 1 декабря");
+            } else {
+                adventHint.setText("Каждый день открывается новое окошко · пропущенные не сгорают");
+            }
         }
         if (adventButton != null) {
             adventButton.setText("Адвент " + NewYear.openedCount(game) + "/" + NewYear.DAYS);
         }
     }
 
+    /** Хвост к счётчику: сколько окошек по календарю уже доступно. */
+    private String adventTail() {
+        if (NewYear.datesIgnored(this)) return " · тест: все дни";
+        if (NewYear.availableDays() >= NewYear.DAYS) return " · открыты все";
+        if (NewYear.availableDays() <= 0) return " · ивент ещё не начался";
+        return " · сегодня " + NewYear.todayLabel();
+    }
+
+    /** Окошки перерисовываем при каждом открытии окна: дата могла смениться в полночь. */
     private void showAdvent(boolean show) {
         adventOverlay.setVisibility(show ? View.VISIBLE : View.GONE);
-        if (show) updateAdventCounter();
+        if (!show) return;
+        for (int day = 1; day <= NewYear.DAYS; day++) {
+            if (adventCells[day] != null) updateCell(adventCells[day], day);
+        }
+        updateAdventCounter();
     }
 
     /** Пересобирает поднос: украшения, которые открыты, но не висят на ёлке. */

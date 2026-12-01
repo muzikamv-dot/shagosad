@@ -14,8 +14,8 @@ import android.graphics.SweepGradient;
  * Магазин визуала: рамки аватара.
  *
  * Все размеры мотивов считаются от радиуса r, а не от плотности экрана, поэтому
- * рамка одинаково читается и в списке магазина (64dp), и в профиле (92dp).
- * Мотивы живут в кольце r*0.84…r*1.06 и не залезают на лицо.
+ * рамка одинаково читается и в списке магазина (72dp), и в профиле (100dp).
+ * Мотивы живут в кольце r*0.84…r*1.10 и не залезают на лицо.
  */
 public final class Shop {
 
@@ -82,6 +82,18 @@ public final class Shop {
         return b;
     }
 
+    /**
+     * Во сколько раз рамка шире кольца аватара. 1.10 вместо прежних 1.06:
+     * рамку попросили сделать покрупнее. Картинка рамки занимает почти весь
+     * свой квадрат: у «Снежной» 1.058 от половины, значит 1.10 * 1.058 = 1.16 r
+     * при запасе вью 1.124 r — крайние ленты у самой широкой новогодней рамки
+     * подрезаются примерно на 3 %, владелец это видел (1.12.2026).
+     * Больше 1.10 не поднимаем: подрезка растёт. С 11.138 портрет с рамкой
+     * рисуется без кругового клипа (AvatarView): прозрачное окно рамки само
+     * ограничивает картинку, и ушки больше не срезает ни круг, ни край рамки.
+     */
+    public static final float FRAME_SCALE = 1.10f;
+
     public static void drawFrame(Canvas c, float cx, float cy, float r, int id, float d) {
         drawFrame(c, cx, cy, r, id, d, null);
     }
@@ -89,12 +101,12 @@ public final class Shop {
     public static void drawFrame(Canvas c, float cx, float cy, float r, int id, float d,
                                  android.content.Context ctx) {
         if (id <= 0) return;
+        // рамка живёт на своём радиусе — чуть шире кольца аватара
+        float fr = r * FRAME_SCALE;
         // сначала готовая картинка (перерисованные рамки), иначе — отрисовка кодом
         android.graphics.Bitmap fb = frameBitmap(ctx, id);
         if (fb != null) {
-            // Рамка рисуется на 6 % шире кольца — запас под неё держит AvatarView
-            // (радиус круга там 0.89 от половины вью), поэтому ничего не срезается.
-            float half = r * 1.06f;
+            float half = fr;
             RectF dst = new RectF(cx - half, cy - half, cx + half, cy + half);
             Paint ip = new Paint(Paint.ANTI_ALIAS_FLAG | Paint.FILTER_BITMAP_FLAG);
             c.drawBitmap(fb, null, dst, ip);
@@ -104,16 +116,16 @@ public final class Shop {
         p.setStyle(Paint.Style.STROKE);
         p.setStrokeCap(Paint.Cap.ROUND);
         p.setStrokeJoin(Paint.Join.ROUND);
-        float ring = r * 0.78f;
+        float ring = fr * 0.78f;
 
         switch (id) {
-            case 1: golden(c, p, cx, cy, ring, r, d); break;
-            case 2: leafy(c, p, cx, cy, ring, r, d); break;
-            case 3: floral(c, p, cx, cy, ring, r, d); break;
-            case 4: crystal(c, p, cx, cy, ring, r, d); break;
-            case 5: starry(c, p, cx, cy, ring, r, d); break;
-            case 6: laurel(c, p, cx, cy, ring, r, d); break;
-            default: neon(c, p, cx, cy, ring, r, d); break;
+            case 1: golden(c, p, cx, cy, ring, fr, d); break;
+            case 2: leafy(c, p, cx, cy, ring, fr, d); break;
+            case 3: floral(c, p, cx, cy, ring, fr, d); break;
+            case 4: crystal(c, p, cx, cy, ring, fr, d); break;
+            case 5: starry(c, p, cx, cy, ring, fr, d); break;
+            case 6: laurel(c, p, cx, cy, ring, fr, d); break;
+            default: neon(c, p, cx, cy, ring, fr, d); break;
         }
     }
 

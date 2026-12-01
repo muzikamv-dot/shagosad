@@ -14,9 +14,12 @@ import android.view.View;
 /**
  * Аватар игрока: 4 причёски × 5 палитр, рисуется кодом.
  *
- * Персонаж живёт внутри круга радиуса rad*0.80, рамка занимает внешнее кольцо —
- * поэтому покупная рамка никогда не закрывает лицо. Все элементы считаются от
- * внутреннего радиуса, а не от dp, иначе на 64dp аватар разваливался.
+ * Персонаж живёт внутри круга радиуса rad*0.63, рамка занимает внешнее кольцо.
+ * Готовый портрет с рамкой рисуется без кругового клипа: картинка уже с прозрачным
+ * фоном, а ушки, шляпы и рога выходят за 0.63 r — чистый круг срезал им кончики
+ * (енота заметил владелец 1.12.2026). Без рамки круг остаётся: там портрет и есть
+ * иконка. Все элементы считаются от внутреннего радиуса, а не от dp, иначе на
+ * 64dp аватар разваливался.
  */
 public class AvatarView extends View {
 
@@ -32,7 +35,13 @@ public class AvatarView extends View {
     /** Готовые портреты с листа художника; -1 — рисовать старый процедурный значок. */
     private int artIndex = -1;
 
-    private static final int[] AVATAR_ART = {R.drawable.avatar_01, R.drawable.avatar_02, R.drawable.avatar_03, R.drawable.avatar_04, R.drawable.avatar_05, R.drawable.avatar_06, R.drawable.avatar_07, R.drawable.avatar_08, R.drawable.avatar_09, R.drawable.avatar_10, R.drawable.avatar_11, R.drawable.avatar_12, R.drawable.avatar_13, R.drawable.avatar_14, R.drawable.avatar_15, R.drawable.avatar_16, R.drawable.avatar_17, R.drawable.avatar_18, R.drawable.avatar_19, R.drawable.avatar_20, R.drawable.avatar_21, R.drawable.avatar_22, R.drawable.avatar_23, R.drawable.avatar_24};
+    private static final int[] AVATAR_ART = {R.drawable.avatar_01, R.drawable.avatar_02, R.drawable.avatar_03, R.drawable.avatar_04, R.drawable.avatar_05, R.drawable.avatar_06, R.drawable.avatar_07, R.drawable.avatar_08, R.drawable.avatar_09, R.drawable.avatar_10, R.drawable.avatar_11, R.drawable.avatar_12, R.drawable.avatar_13, R.drawable.avatar_14, R.drawable.avatar_15, R.drawable.avatar_16, R.drawable.avatar_17, R.drawable.avatar_18, R.drawable.avatar_19, R.drawable.avatar_20, R.drawable.avatar_21, R.drawable.avatar_22, R.drawable.avatar_23, R.drawable.avatar_24,
+            R.drawable.avatar_25, R.drawable.avatar_26, R.drawable.avatar_27, R.drawable.avatar_28,
+            R.drawable.avatar_29, R.drawable.avatar_30, R.drawable.avatar_31, R.drawable.avatar_32,
+            R.drawable.avatar_33, R.drawable.avatar_34, R.drawable.avatar_35, R.drawable.avatar_36,
+            R.drawable.avatar_37, R.drawable.avatar_38, R.drawable.avatar_39, R.drawable.avatar_40, R.drawable.avatar_41,
+            R.drawable.avatar_42, R.drawable.avatar_43, R.drawable.avatar_44, R.drawable.avatar_45,
+            R.drawable.avatar_46, R.drawable.avatar_47};
     private static final android.util.SparseArray<Bitmap> ART_CACHE = new android.util.SparseArray<>();
 
     private static final int[] LEAF = {0xFF3FB57A, 0xFF57C98B, 0xFFE0A34A, 0xFFC77DD4, 0xFF5AA8D8};
@@ -86,11 +95,15 @@ public class AvatarView extends View {
         float w = getWidth(), h = getHeight();
         float cx = w / 2f, cy = h / 2f;
         // Радиус круга меньше половины вью: рамке нужен запас снаружи.
-        // Самая широкая рамка (Игрушечная) доходит до 1.12 r, а рисуется рамка
-        // на 1.06 r — значит 1.12 * 0.89 = 0.997: всё влезает, ничего не срезается.
-        // Чтобы портрет на экране не уменьшился, сами вью подросли примерно на 12 %.
+        // Картинка рамки рисуется на 1.10 r (Shop.FRAME_SCALE) и доходит почти до
+        // края вью, а лицо живёт внутри её прозрачного окна. Окно у самой узкой
+        // рамки («Снежная») — 0.574 * 1.10 = 0.631 r, поэтому круг лица 0.63 r.
+        // С 11.138 готовый портрет с рамкой не обрезается этим кругом вовсе:
+        // у енота кончики ушек лежат на 1.067 полуширины картинки, и клип резал
+        // их, хотя окно рамки (у лавровой на этих углах 0.838 r) их пропускает.
+        // Чтобы портрет на экране не уменьшился, сами вью подросли на ~18 %.
         float rad = Math.min(w, h) / 2f * 0.89f;
-        float in = rad * 0.74f;                      // рабочая зона персонажа
+        float in = rad * 0.63f;                      // рабочая зона персонажа
 
         int leaf = LEAF[palette];
         int face = FACE[palette];
@@ -107,9 +120,16 @@ public class AvatarView extends View {
             Bitmap art = avatarArt();
             if (art != null) {
                 c.save();
-                Path circle = new Path();
-                circle.addCircle(cx, cy, in, Path.Direction.CW);
-                c.clipPath(circle);
+                // С рамкой портрет не режем: картинка уже вырезана с прозрачным
+                // фоном, а её крайние точки (ушки енота, шляпы) доходят до 1.067
+                // полуширины — круг 0.63 r срезал им кончики. Без рамки (выбор
+                // аватарки, чужие игроки без украшения) круг оставляем: там
+                // портрет и есть иконка.
+                if (frame <= 0) {
+                    Path circle = new Path();
+                    circle.addCircle(cx, cy, in, Path.Direction.CW);
+                    c.clipPath(circle);
+                }
                 float scale = (in * 2f) / art.getWidth();
                 float dw = art.getWidth() * scale, dh = art.getHeight() * scale;
                 r.set(cx - dw / 2f, cy - dh / 2f, cx + dw / 2f, cy + dh / 2f);

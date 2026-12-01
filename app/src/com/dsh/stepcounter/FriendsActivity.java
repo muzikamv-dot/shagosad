@@ -253,7 +253,7 @@ public class FriendsActivity extends android.app.Activity {
             try { av.setArtIndex(Integer.parseInt(f.avatar)); } catch (Exception ignored) { }
         }
         av.setFrame(f.frame);
-        LinearLayout.LayoutParams alp = new LinearLayout.LayoutParams(dp(56), dp(56));
+        LinearLayout.LayoutParams alp = new LinearLayout.LayoutParams(dp(66), dp(66));
         alp.rightMargin = dp(14);
         card.addView(av, alp);
 

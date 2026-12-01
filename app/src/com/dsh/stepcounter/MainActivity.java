@@ -1398,10 +1398,19 @@ public class MainActivity extends Activity {
         info.addView(title);
 
         int opened = NewYear.openedCount(game);
+        int avail = NewYear.datesIgnored(this) ? NewYear.DAYS : NewYear.availableDays();
+        String subText;
+        if (opened == 0) {
+            subText = "Открой первое окошко адвента и наряди ёлку";
+        } else if (opened < avail) {
+            subText = "Открыто " + opened + " из " + NewYear.DAYS + " · есть окошко за сегодня";
+        } else if (opened < NewYear.DAYS) {
+            subText = "Открыто " + opened + " из " + NewYear.DAYS + " · следующее окошко завтра";
+        } else {
+            subText = "Открыты все " + NewYear.DAYS + " окошек · игрушки ждут на ёлке";
+        }
         TextView sub = new TextView(this);
-        sub.setText(opened == 0
-                ? "Открой первое окошко адвента и наряди ёлку"
-                : "Открыто " + opened + " из " + NewYear.DAYS + " · игрушки ждут на ёлке");
+        sub.setText(subText);
         sub.setTextSize(12);
         sub.setTextColor(0xFFCBD9F0);
         sub.setPadding(0, dp(4), 0, dp(10));
@@ -1911,13 +1920,13 @@ public class MainActivity extends Activity {
         FrameLayout avatarBox = new FrameLayout(this);
         // поле вокруг круга: значок стоит в углу контейнера, поэтому не обрезается
         // и не наезжает на обводку аватарки
-        int boxSide = 88 + 34 * 2;   // круг 88 dp и по 34 dp поля вокруг
+        int boxSide = 156;           // вью 118 dp и по 19 dp поля вокруг
         avatar = new AvatarView(this);
         avatar.setClickable(true);
         avatar.setOnClickListener(new View.OnClickListener() {
             @Override public void onClick(View v) { pickAvatar(); }
         });
-        FrameLayout.LayoutParams avP = new FrameLayout.LayoutParams(dp(100), dp(100));
+        FrameLayout.LayoutParams avP = new FrameLayout.LayoutParams(dp(118), dp(118));
         avP.gravity = Gravity.CENTER;
         avatarBox.addView(avatar, avP);
 
@@ -1926,8 +1935,8 @@ public class MainActivity extends Activity {
         // значок сидит снаружи круга: отрицательные отступы выносят его за обводку
         penP.gravity = Gravity.TOP | Gravity.RIGHT;
         // ставим значок точно на угол круга, но снаружи: расстояние больше суммы радиусов
-        penP.rightMargin = dp(19);
-        penP.topMargin = dp(19);
+        penP.rightMargin = dp(16);
+        penP.topMargin = dp(16);
         avatarPen.setClickable(true);
         avatarPen.setOnClickListener(new View.OnClickListener() {
             @Override public void onClick(View v) { pickAvatar(); }
