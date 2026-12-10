@@ -150,7 +150,13 @@ public class ShopActivity extends Activity {
         if (tab == 1) { fillTools(); return; }
         if (tab == 2) { fillSeeds(); return; }
 
+        // личной рамки разработчика в магазине нет: её надевают только в меню
+        // разработчика (настройки → пять тапов по строке версии)
         for (int id = 0; id < Shop.FRAME_NAMES.length; id++) {
+            if (id == Shop.DEV_FRAME) continue;
+            // подарочная рамка не продаётся: пока её нет — не показываем,
+            // а когда подарок забрали, она появляется в списке и её можно надеть
+            if (!Shop.forSale(id) && !Shop.owned(game, id)) continue;
             list.addView(row(id));
         }
     }
@@ -344,7 +350,9 @@ public class ShopActivity extends Activity {
 
         // необычные цветы за очки: ромашка, розовая заря и следующие.
         // Купленное семечко в магазине больше не показываем — оно лежит в инвентаре.
+        // Рождественская звезда не продаётся: её семечко дают под ёлкой 1 января.
         for (int speciesId : Rare.ALL) {
+            if (!Rare.onSale(speciesId)) continue;
             if (game.rareSold(speciesId)) continue;
             list.addView(rareSeedCard(speciesId));
         }

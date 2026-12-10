@@ -30,7 +30,9 @@ public class SyncJobService extends JobService {
             @Override public void run() {
                 boolean ok = false;
                 try {
-                    SensorSync.sync(SyncJobService.this);
+                    // тот же замер и та же отправка счёта, что у будильника:
+                    // иначе фоновые 15 минут не доходили до рейтинга
+                    SyncReceiver.syncNow(SyncJobService.this, 1500L);
                     ok = true;
                 } catch (Exception ignored) {
                 } finally {

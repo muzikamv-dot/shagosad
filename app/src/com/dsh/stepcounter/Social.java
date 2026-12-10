@@ -22,24 +22,37 @@ import java.net.URL;
 import java.nio.charset.StandardCharsets;
 import java.security.MessageDigest;
 import java.util.ArrayList;
+import java.util.LinkedHashMap;
 import java.util.List;
+import java.util.Map;
 
 /**
- * Связь с облаком ШагоСада: рейтинги и друзья.
+ * Связь с сервером ШагоСада: рейтинги и друзья.
  *
- * Сервер — Cloud Function, один адрес, маршрут передаётся полем `r` в теле.
+ * Сервер — свой, на телефоне (Homedroid → Caddy → /shagosad/), а не облако.
+ * Один адрес, маршрут передаётся полем `r` в теле.
  * Все запросы идут в фоновом потоке, ответ — в главном (чтобы можно было сразу в UI).
  * Без сети ничего не падает: возвращается понятная ошибка.
  */
 public final class Social {
 
-    /** Публичный адрес функции. */
-    public static final String API = "https://functions.yandexcloud.net/d4elahkn6kaaeio8c0dk";
+    /** Публичный адрес сервера (Caddy на телефоне, путь /shagosad/). */
+    public static final String API = "https://homedroid.taila642ca.ts.net/shagosad/";
 
     private static final String PREFS = "social";
     private static final String KEY_ID = "garden_id";
     private static final String KEY_SECRET = "garden_secret";
     private static final String KEY_DEVICE = "device_key";
+    /** Когда счёт последний раз успешно ушёл (мс). */
+    private static final String KEY_PUSH_AT = "push_at";
+    /** Отпечаток отправленных чисел: если не изменился, сеть не тревожим. */
+    private static final String KEY_PUSH_SIG = "push_sig";
+    /** Отпечаток фото, которое уже лежит на сервере. */
+    private static final String KEY_PHOTO_HASH = "photo_hash";
+    /** Чаще раза в минуту не отправляем: замеры и так идут раз в 15 минут. */
+    private static final long PUSH_MIN_GAP_MS = 60 * 1000L;
+    /** Даже без изменений — пульс раз в полчаса, чтобы в рейтинге была свежая отметка. */
+    private static final long PUSH_HEARTBEAT_MS = 30 * 60 * 1000L;
     private static final Object ENSURE_LOCK = new Object();
     private static volatile boolean bindTried = false;
 
@@ -55,6 +68,9 @@ public final class Social {
         public int frame;
         public String photo = "";
         public int value;
+        public int today;
+        public long updated;
+        public String model = "";
         public boolean anomaly;
         public boolean self;
     }
@@ -130,6 +146,26 @@ public final class Social {
                 + c.getPackageName() + "|shagosad-device-v1");
         p.edit().putString(KEY_DEVICE, key).apply();
         return key;
+    }
+
+    /**
+     * Модель телефона для сводки игрока: «HONOR PTP-N49 · Android 14».
+     * В карточку попадают только бренд, модель и версия системы — это
+     * не ANDROID_ID и не отпечаток устройства.
+     */
+    public static String deviceName() {
+        String maker = android.os.Build.MANUFACTURER == null
+                ? "" : android.os.Build.MANUFACTURER.trim();
+        String model = android.os.Build.MODEL == null ? "" : android.os.Build.MODEL.trim();
+        String rel = android.os.Build.VERSION.RELEASE == null
+                ? "" : android.os.Build.VERSION.RELEASE.trim();
+        String name = model;
+        if (!maker.isEmpty() && !model.toLowerCase(java.util.Locale.ROOT)
+                .startsWith(maker.toLowerCase(java.util.Locale.ROOT))) {
+            name = (maker + " " + model).trim();
+        }
+        if (!rel.isEmpty()) name = (name + " · Android " + rel).trim();
+        return name.length() > 40 ? name.substring(0, 40).trim() : name;
     }
 
     /**
@@ -231,47 +267,135 @@ public final class Social {
 
     /** Отправляет свой счёт (в фоне). Ничего не ломает, если сети нет. */
     public static void pushScore(final Context app, final GameState game) {
+        if (app == null || game == null) return;
         final String id = gardenId(app);
         if (id == null || id.isEmpty()) return;
         final String secret = app.getSharedPreferences(PREFS, Context.MODE_PRIVATE)
                 .getString(KEY_SECRET, "");
         if (secret == null || secret.isEmpty()) return;
 
-        final String avatar = game.avatarImage >= 0
-                ? String.valueOf(game.avatarImage)
-                : (hasPhoto(app) ? "photo" : "");
-        final int frame = game.avatarFrame;
-        final String photo = hasPhoto(app) ? photoBase64(app) : "";
-
         background(new Runnable() {
             @Override public void run() {
                 try {
+                    android.content.SharedPreferences p =
+                            app.getSharedPreferences(PREFS, Context.MODE_PRIVATE);
+                    long now = System.currentTimeMillis();
+                    long last = p.getLong(KEY_PUSH_AT, 0);
+                    if (now - last < PUSH_MIN_GAP_MS) return;      // только что отправляли
+
+                    // История по дням: сервер сам считает из неё сегодня, неделю и
+                    // месяц. Поэтому после долгого молчания рейтинг догоняет, а не
+                    // висит со старой суммой, посчитанной в момент отправки.
+                    LinkedHashMap<String, Integer> days = Steps.mergedDays(app);
+                    String sig = scoreSignature(app, game, days);
+                    if (sig.equals(p.getString(KEY_PUSH_SIG, ""))
+                            && now - last < PUSH_HEARTBEAT_MS) {
+                        return;                       // числа те же — сеть не тревожим
+                    }
+
+                    game.resetFlowerPeriods();
+                    int flowers = totalFlowers(game);
+                    // неделя — с понедельника, месяц — с 1-го числа (как в статистике)
+                    int week = Steps.stepsThisWeek(app);
+                    int month = Steps.stepsThisMonth(app);
                     JSONObject body = new JSONObject();
                     body.put("r", "score");
                     body.put("id", id);
                     body.put("secret", secret);
                     body.put("nick", game.nick);
-                    game.resetFlowerPeriods();
-                    body.put("flowers", totalFlowers(game));
+                    body.put("flowers", flowers);
                     body.put("flowersWeek", Math.max(0, game.flowersWeek));
                     body.put("flowersMonth", Math.max(0, game.flowersMonth));
-                    // неделя — с понедельника, месяц — с 1-го числа (как в статистике)
-                    int week = Steps.stepsThisWeek(app);
-                    int month = Steps.stepsThisMonth(app);
                     body.put("steps", week);
                     body.put("stepsWeek", week);
                     body.put("stepsMonth", month);
                     body.put("stepsAll", Math.max(game.totalSteps, month));
-                    body.put("flowersAll", totalFlowers(game));
+                    body.put("flowersAll", flowers);
+                    body.put("localDate", Steps.today());
+                    JSONObject daysJson = new JSONObject();
+                    for (Map.Entry<String, Integer> e : days.entrySet()) {
+                        Integer v = e.getValue();
+                        if (v != null) daysJson.put(e.getKey(), Math.max(0, v));
+                    }
+                    body.put("days", daysJson);
                     int portrait = game.avatarImage >= 0 ? game.avatarImage : game.avatarLastArt;
                     body.put("portrait", portrait);
-                    body.put("avatar", avatar);
-                    body.put("frame", frame);
-                    if (!photo.isEmpty()) body.put("photo", photo);
-                    post(body);
+                    body.put("avatar", game.avatarImage >= 0
+                            ? String.valueOf(game.avatarImage)
+                            : (hasPhoto(app) ? "photo" : ""));
+                    body.put("frame", game.avatarFrame);
+                    // модель телефона: показывается в сводке игрока в рейтинге
+                    body.put("model", deviceName());
+
+                    // фото — 12 КБ: шлём только когда оно правда новое,
+                    // иначе частые отправки выросли бы в трафик
+                    String photoHash = "";
+                    if (hasPhoto(app)) {
+                        String current = id + ":" + photoFingerprint(app);
+                        if (!current.equals(p.getString(KEY_PHOTO_HASH, ""))) {
+                            String photo = photoBase64(app);
+                            if (!photo.isEmpty()) {
+                                body.put("photo", photo);
+                                // запомним, только если правда отправили:
+                                // иначе неудачная кодировка «запомнится» навсегда
+                                photoHash = current;
+                            }
+                        }
+                    }
+
+                    JSONObject res = post(body);
+                    if (res == null || res.has("error")) return;   // повторим на замере
+                    android.content.SharedPreferences.Editor e = p.edit()
+                            .putLong(KEY_PUSH_AT, now)
+                            .putString(KEY_PUSH_SIG, sig);
+                    if (!photoHash.isEmpty()) e.putString(KEY_PHOTO_HASH, photoHash);
+                    e.apply();
                 } catch (Exception ignored) { }
             }
         });
+    }
+
+    /** Отпечаток чисел, которые уходят на сервер: по нему видно, менять ли что-то. */
+    private static String scoreSignature(Context app, GameState game,
+                                         LinkedHashMap<String, Integer> days) {
+        StringBuilder sb = new StringBuilder();
+        sb.append(totalFlowers(game)).append('|')
+                .append(game.flowersWeek).append('|')
+                .append(game.flowersMonth).append('|')
+                .append(game.totalSteps).append('|')
+                .append(game.avatarImage).append('|')
+                .append(game.avatarFrame).append('|')
+                .append(game.avatarLastArt).append('|');
+        for (Map.Entry<String, Integer> e : days.entrySet()) {
+            sb.append(e.getKey()).append('=').append(e.getValue()).append(',');
+        }
+        // модель в отпечатке: после обновления приложения счёт уйдёт сразу,
+        // а не через полчаса пульса — иначе карточка осталась бы без модели
+        sb.append('|').append(deviceName());
+        sb.append('|').append(photoFingerprint(app));
+        return sha256(sb.toString());
+    }
+
+    /** Хеш файла фото: позволяет понять, новое ли оно, не кодируя его в base64. */
+    private static String photoFingerprint(Context c) {
+        File f = new File(c.getFilesDir(), "avatar.png");
+        if (!f.exists()) return "";
+        InputStream in = null;
+        try {
+            MessageDigest md = MessageDigest.getInstance("SHA-256");
+            in = new java.io.FileInputStream(f);
+            byte[] buf = new byte[8192];
+            int n;
+            while ((n = in.read(buf)) > 0) md.update(buf, 0, n);
+            byte[] d = md.digest();
+            StringBuilder sb = new StringBuilder(d.length * 2);
+            for (byte b : d) sb.append(String.format("%02x", b & 0xff));
+            return sb.toString();
+        } catch (Exception e) {
+            return "";
+        } finally {
+            try { if (in != null) in.close(); } catch (Exception ignored) { }
+        }
     }
 
     /** Сколько цветов выращено всего — то, что показываем в рейтинге. */
@@ -287,14 +411,15 @@ public final class Social {
     // ---------------------------------------------------------------- запросы
 
     /**
-     * Кэш рейтинга на телефоне: пять минут. Раньше был час, и после смены ника
-     * или появления нового игрока вкладка могла сутки показывать старое: кэш
-     * считался «свежим», даже если время записи оказалось в будущем (сбитые часы).
+     * Кэш рейтинга на телефоне: одна минута. Сервер свой, топ собирается из
+     * нескольких десятков JSON, поэтому можно не бояться частых запросов.
+     * Раньше был час: после смены ника или появления нового игрока вкладка
+     * могла сутки показывать старое.
      */
-    private static final long TOP_TTL_MS = 5 * 60 * 1000L;
+    private static final long TOP_TTL_MS = 60 * 1000L;
     private static final String CACHE_PREFS = "social_cache";
-    /** Версия ключей: старые записи (v1) просто перестают читаться. */
-    private static final String CACHE_V = "v2:";
+    /** Версия ключей: старые записи (v1, v2) просто перестают читаться. */
+    private static final String CACHE_V = "v3:";
 
     /**
      * Ключ кэша с привязкой к текущему периоду: неделя — номер недели, месяц — год-месяц,
@@ -515,6 +640,9 @@ public final class Social {
             f.avatar = o.optString("avatar", "");
             f.frame = o.optInt("frame", 0);
             f.photo = o.optString("photo", "");
+            f.today = o.optInt("today", 0);
+            f.updated = o.optLong("updated", 0);
+            f.model = o.optString("model", "");
             f.anomaly = o.optBoolean("anomaly", false);
             f.self = o.optBoolean("self", false);
             out.add(f);

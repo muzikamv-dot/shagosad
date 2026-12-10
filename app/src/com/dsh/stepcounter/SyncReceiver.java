@@ -65,6 +65,9 @@ public class SyncReceiver extends BroadcastReceiver {
                     .putLong("last_step_sync", System.currentTimeMillis())
                     .remove("widget_busy_at")
                     .apply();
+            // Счёт уходит не только при запуске приложения: каждый фоновый замер
+            // может обновить рейтинг. Внутри есть троттлинг — сеть не дёргается зря.
+            Social.pushScore(app, g);
         } catch (Exception ignored) {
         }
     }

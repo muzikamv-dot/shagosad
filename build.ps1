@@ -158,6 +158,22 @@ if ($gotCert -ne $expectedCert) { throw "сертификат не совпал:
 Check 'apksigner verify'
 Write-Host ("      подпись совпадает с APK на телефоне: $($gotCert.Substring(0,16))..., {0}s" -f [math]::Round($phase.Elapsed.TotalSeconds, 1))
 
+# Ярлык в лаунчере Android берёт у activity с MAIN/LAUNCHER, а не у application.
+# Если там испорчена кодировка, у части телефонов на иконке — кракозябры.
+# Сверяем по собранному APK, чтобы такая порча не ушла в магазин незаметно.
+$apkCheck = "$out\ShagoSad.apk"
+$appName = ([regex]::Match([IO.File]::ReadAllText("$app\res\values\strings.xml", [Text.Encoding]::UTF8),
+    '<string name="app_name">([^<]+)</string>')).Groups[1].Value
+$badgeFile = "$out\badging.txt"
+& cmd /c "`"$bt\aapt2.exe`" dump badging `"$apkCheck`" > `"$badgeFile`""
+Check 'aapt2 dump badging'
+$badging = [IO.File]::ReadAllText($badgeFile, [Text.Encoding]::UTF8)
+$launchLabel = [regex]::Match($badging, "launchable-activity:[^\r\n]*?label='([^']*)'").Groups[1].Value
+if ($launchLabel -ne $appName) {
+    throw "ярлык в лаунчере не совпал: '$launchLabel' вместо '$appName' — проверь android:label у activity с MAIN/LAUNCHER"
+}
+Write-Host ("      ярлык в лаунчере: {0}" -f $launchLabel) -ForegroundColor Green
+
 $apk = Get-Item "$out\ShagoSad.apk"
 Write-Host ''
 Write-Host ("ГОТОВО: {0}" -f $apk.FullName) -ForegroundColor Green

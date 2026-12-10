@@ -268,7 +268,7 @@ public class CollectionActivity extends Activity {
             unusual.addView(unSlots, uslp);
 
             TextView unHint = new TextView(this);
-            unHint.setText("цветы из семечек магазина — их не встретить в саду случайно");
+            unHint.setText("редкие цветы: из семечек магазина и из подарков — в саду их не встретить случайно");
             unHint.setTextColor(Theme.MUTED);
             unHint.setTextSize(11f);
             LinearLayout.LayoutParams uhp = new LinearLayout.LayoutParams(
@@ -300,7 +300,7 @@ public class CollectionActivity extends Activity {
             unusual.addView(emptySlots, esp);
 
             TextView unEmpty = new TextView(this);
-            unEmpty.setText("здесь появятся цветы из семечек магазина");
+            unEmpty.setText("здесь появятся редкие цветы — из магазина и из подарков");
             unEmpty.setTextColor(Theme.MUTED);
             unEmpty.setTextSize(11f);
             unEmpty.setPadding(0, dp(7), 0, 0);

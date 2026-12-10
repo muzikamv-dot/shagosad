@@ -22,23 +22,63 @@ public final class Shop {
     public static final String[] FRAME_NAMES = {
             "Без рамки", "Золотая", "Лиственная", "Цветочная",
             "Кристальная", "Звёздная", "Лавровая", "Неоновая",
-            "Еловая", "Снежная", "Игрушечная"
+            "Еловая", "Снежная", "Игрушечная", "Праздничная",
+            "Разработчик"
     };
 
     /**
      * Цены растут быстрее дохода: первая рамка за день-два, последняя — за месяц.
      * При доходе ≈343 очка в день весь магазин (24 500) закрывается примерно за 71 день.
+     * У «Праздничной» цена 0: она не продаётся, её дают подарком под ёлкой 8 января.
+     * У «Разработчика» цена 0: она личная, её не продают и не дарят.
      */
     public static final int[] FRAME_PRICES = {
             0, 400, 900, 1600, 2600, 4000, 6000, 9000,
-            150, 300, 500
+            150, 300, 500, 0, 0
     };
 
     /** Минимальный уровень для покупки: рамка — ещё и награда за путь. 0 — без ограничения. */
     public static final int[] FRAME_LEVEL = {
             0, 0, 0, 5, 8, 12, 18, 25,
-            0, 0, 0
+            0, 0, 0, 0, 0
     };
+
+    /** Праздничная рамка: не продаётся, выдаётся подарком (картинка ny_frame_4). */
+    public static final int GIFT_FRAME = 11;
+
+    /**
+     * Личная рамка владельца проекта (картинка frame_12): зимний лёд, шестерёнка
+     * с `</>`, лента DEV. В магазине её нет и сама она не выдаётся — надеть можно
+     * только из меню разработчика (настройки → пять тапов по версии) и только на
+     * телефоне владельца: остальные её не видят и надеть не могут.
+     */
+    public static final int DEV_FRAME = 12;
+
+    /**
+     * ANDROID_ID телефона владельца: по нему и только по нему выдаётся рамка.
+     * Значение — то, что видит само приложение. С Android 8 ANDROID_ID выдаётся
+     * каждому приложению в привязке к ключу подписи, поэтому `adb shell settings get
+     * secure android_id` даёт ДРУГОЕ число (253861904d165db3) — на нём рамка не
+     * показывалась (нашёл владелец 2.12.2026: в меню разработчика строки не было).
+     */
+    private static final String DEV_ANDROID_ID = "7b7436731931bdf7";
+
+    /** Доступна ли личная рамка на этом устройстве. */
+    public static boolean devFrameMine(android.content.Context c) {
+        if (c == null) return false;
+        try {
+            String id = android.provider.Settings.Secure.getString(
+                    c.getContentResolver(), android.provider.Settings.Secure.ANDROID_ID);
+            return DEV_ANDROID_ID.equalsIgnoreCase(id == null ? "" : id.trim());
+        } catch (Throwable t) {
+            return false;
+        }
+    }
+
+    /** Показывать ли рамку в витрине магазина: подарочная достаётся только из-под ёлки. */
+    public static boolean forSale(int id) {
+        return id != GIFT_FRAME && id != DEV_FRAME;
+    }
 
     /** Цена с пробелами между тысячами: 9 000 вместо 9000. */
     public static String money(int v) {
@@ -83,16 +123,15 @@ public final class Shop {
     }
 
     /**
-     * Во сколько раз рамка шире кольца аватара. 1.10 вместо прежних 1.06:
-     * рамку попросили сделать покрупнее. Картинка рамки занимает почти весь
-     * свой квадрат: у «Снежной» 1.058 от половины, значит 1.10 * 1.058 = 1.16 r
-     * при запасе вью 1.124 r — крайние ленты у самой широкой новогодней рамки
-     * подрезаются примерно на 3 %, владелец это видел (1.12.2026).
-     * Больше 1.10 не поднимаем: подрезка растёт. С 11.138 портрет с рамкой
-     * рисуется без кругового клипа (AvatarView): прозрачное окно рамки само
-     * ограничивает картинку, и ушки больше не срезает ни круг, ни край рамки.
+     * Во сколько раз рамка шире кольца аватара. 1.155 вместо прежних 1.10:
+     * владелец 2.12.2026 попросил ещё +5 % — рамка касалась ушек енота.
+     * Картинка рамки занимает почти весь свой квадрат (frame_12 — 0.994 от
+     * половины), значит 1.155 * 0.994 = 1.148 r при запасе вью 1.124 r —
+     * крайние ~2 % срезаются краем вью; при 1.10 среза не было.
+     * Больше не поднимаем: подрезка растёт. Прозрачное окно рамки само
+     * ограничивает портрет, круг лица (0.63 r) от этого не зависит.
      */
-    public static final float FRAME_SCALE = 1.10f;
+    public static final float FRAME_SCALE = 1.155f;
 
     public static void drawFrame(Canvas c, float cx, float cy, float r, int id, float d) {
         drawFrame(c, cx, cy, r, id, d, null);
@@ -125,8 +164,36 @@ public final class Shop {
             case 4: crystal(c, p, cx, cy, ring, fr, d); break;
             case 5: starry(c, p, cx, cy, ring, fr, d); break;
             case 6: laurel(c, p, cx, cy, ring, fr, d); break;
+            case DEV_FRAME: devFallback(c, p, cx, cy, ring, fr, d); break;
             default: neon(c, p, cx, cy, ring, fr, d); break;
         }
+    }
+
+    /**
+     * Запасная отрисовка личной рамки кодом: на телефонах со старой версией
+     * приложения картинки frame_12 ещё нет, а рамку в списке друзей показать надо.
+     */
+    private static void devFallback(Canvas c, Paint p, float cx, float cy, float ring,
+                                    float r, float d) {
+        p.setShader(new SweepGradient(cx, cy,
+                new int[]{0xFF1B4E86, 0xFF7CC8F0, 0xFF2E7CB8, 0xFFA8DCF8,
+                          0xFF2E7CB8, 0xFF7CC8F0, 0xFF1B4E86},
+                new float[]{0f, 0.15f, 0.33f, 0.5f, 0.67f, 0.85f, 1f}));
+        p.setStrokeWidth(r * 0.16f);
+        c.drawCircle(cx, cy, ring, p);
+        p.setShader(null);
+        p.setStrokeWidth(r * 0.03f);
+        p.setColor(0xFFE2B458);
+        c.drawCircle(cx, cy, ring + r * 0.10f, p);
+        c.drawCircle(cx, cy, ring - r * 0.10f, p);
+        p.setStyle(Paint.Style.FILL);
+        p.setColor(0xFFEFFAFF);
+        for (int i = 0; i < 8; i++) {
+            double a = Math.PI / 4 * i;
+            c.drawCircle(cx + (float) Math.cos(a) * ring,
+                    cy + (float) Math.sin(a) * ring, r * 0.035f, p);
+        }
+        p.setStyle(Paint.Style.STROKE);
     }
 
     // ---------------- 1. золотая ----------------

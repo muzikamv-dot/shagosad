@@ -18,7 +18,7 @@ import java.util.Locale;
  * цветов может быть сколько угодно: у каждого свой отрицательный номер, своя цена,
  * своё имя, пожелание и свой набор кадров `prefix_stage_01..10`.
  *
- * Номера: обычные виды 0…364, праздничный −1, редкие −2, −3, −4 ….
+ * Номера: обычные виды 0…364, праздничный −1, редкие −2, −3, −4, −5.
  */
 public final class Rare {
 
@@ -28,9 +28,14 @@ public final class Rare {
     public static final int DAWN = -3;
     /** Ледяная роза — третий редкий цветок (19.11.2026). */
     public static final int ICE = -4;
+    /**
+     * Рождественская звезда — четвёртый редкий цветок (1.12.2026).
+     * В магазине не продаётся: семечко приходит подарком под ёлкой 1 января.
+     */
+    public static final int STAR = -5;
 
     /** Все редкие виды: порядок — порядок полки «необычные» в коллекции. */
-    static final int[] ALL = {MAGIC, DAWN, ICE};
+    static final int[] ALL = {MAGIC, DAWN, ICE, STAR};
 
     /**
      * Сколько кадров у вида.
@@ -52,7 +57,7 @@ public final class Rare {
     private Rare() { }
 
     public static boolean isRare(int species) {
-        return species == MAGIC || species == DAWN || species == ICE;
+        return species == MAGIC || species == DAWN || species == ICE || species == STAR;
     }
 
     /**
@@ -61,21 +66,35 @@ public final class Rare {
      * (иначе семечко раздувается) — рост читается по самим кадрам.
      */
     public static boolean evenCanvas(int species) {
-        return species == ICE;
+        return species == ICE || species == STAR;
     }
 
+    /**
+     * Цена семечка в магазине. 0 — семечко не продаётся, его выдают подарком
+     * (так приходит рождественская звезда).
+     */
     public static int price(int species) {
+        if (species == STAR) return 0;
         if (species == ICE) return 2000;
         return 1000;
     }
 
+    /** Показывать ли семечко на полке магазина. */
+    public static boolean onSale(int species) {
+        return price(species) > 0;
+    }
+
     public static String name(int species) {
+        if (species == STAR) return "Рождественская звезда";
         if (species == ICE) return "Ледяная роза";
         if (species == DAWN) return "Цвятачёк розовой зари";
         return "Волшебная ромашка";
     }
 
     public static String wish(int species) {
+        if (species == STAR) {
+            return "Пусть новый год принесёт тепло даже в самые снежные дни.";
+        }
         if (species == ICE) {
             return "Пусть даже в самый морозный день в твоём саду распускается чудо.";
         }
@@ -85,8 +104,9 @@ public final class Rare {
         return "Пусть в твоём саду случаются чудеса — маленькие, но настоящие.";
     }
 
-    /** Основа имён файлов: magic / dawn / ice. */
+    /** Основа имён файлов: magic / dawn / ice / ny_star. */
     private static String base(int species) {
+        if (species == STAR) return "ny_star";
         if (species == ICE) return "ice";
         return species == DAWN ? "dawn" : "magic";
     }

@@ -84,6 +84,8 @@ public final class Postcard {
         // праздничная открытка идёт по тому же шаблону, что коллекционные
         boolean ev = card != null && card.species == -1;
         boolean magic = card != null && Rare.isRare(card.species);
+        // рождественская звезда — редкий цветок, но не из магазина: семечко дают подарком
+        boolean gift = card != null && card.species == Rare.STAR;
         Bitmap out = Bitmap.createBitmap(W * SCALE, H * SCALE, Bitmap.Config.ARGB_8888);
         Canvas c = new Canvas(out);
         c.scale(SCALE, SCALE);
@@ -161,7 +163,9 @@ public final class Postcard {
         t.setTextSize(26);
         t.setLetterSpacing(0.18f);
         t.setColor(gold);
-        c.drawText(ev ? Event.WHEN.toUpperCase() : magic ? "ИЗ МАГАЗИНА" : "№ " + card.seed, W - 96, 108, t);
+        c.drawText(ev ? Event.WHEN.toUpperCase()
+                : gift ? "ПОДАРОК ПОД ЁЛКОЙ"
+                : magic ? "ИЗ МАГАЗИНА" : "№ " + card.seed, W - 96, 108, t);
 
         Paint line = new Paint(Paint.ANTI_ALIAS_FLAG);
         line.setStrokeWidth(1f);
@@ -556,6 +560,137 @@ public final class Postcard {
         c.drawText("Спасибо, что гуляли вместе с нами!", W / 2f, baseY + 112f, wish2);
 
         return out;
+    }
+
+    /**
+     * Открытка «Итоги года»: зимняя сцена, заголовок открыточным шрифтом и три
+     * числа — шаги за год, километры и лучший день. 1080×1920, как большая открытка.
+     */
+    public static Bitmap renderSummary(Context ctx, NewYear.Summary s) {
+        int W = 1080, H = 1920;
+        Bitmap out = Bitmap.createBitmap(W, H, Bitmap.Config.ARGB_8888);
+        Canvas c = new Canvas(out);
+        Paint p = new Paint(Paint.ANTI_ALIAS_FLAG | Paint.FILTER_BITMAP_FLAG);
+
+        Bitmap bg = load(ctx, "ny_bg");
+        if (bg != null) {
+            float k = Math.max(W / (float) bg.getWidth(), H / (float) bg.getHeight());
+            float dw = bg.getWidth() * k, dh = bg.getHeight() * k;
+            c.drawBitmap(bg, null, new RectF((W - dw) / 2f, (H - dh) / 2f,
+                    (W + dw) / 2f, (H + dh) / 2f), p);
+        } else {
+            c.drawColor(0xFF0B1020);
+        }
+
+        // верхнее затемнение — под заголовок, нижнее — под числа
+        Paint top = new Paint();
+        top.setShader(new LinearGradient(0, 0, 0, H * 0.44f,
+                new int[]{0xC0080D1C, 0x00080D1C}, new float[]{0f, 1f}, Shader.TileMode.CLAMP));
+        c.drawRect(0, 0, W, H * 0.44f, top);
+        Paint bottom = new Paint();
+        bottom.setShader(new LinearGradient(0, H * 0.62f, 0, H,
+                new int[]{0x00080D1C, 0xB8080D1C}, new float[]{0f, 1f}, Shader.TileMode.CLAMP));
+        c.drawRect(0, H * 0.62f, W, H, bottom);
+
+        Typeface serif = ctx.getResources().getFont(R.font.yeseva_one);
+        if (serif == null) serif = Typeface.create("serif", Typeface.NORMAL);
+
+        Paint title = new Paint(Paint.ANTI_ALIAS_FLAG);
+        title.setTypeface(serif);
+        title.setColor(0xFFF7EBD2);
+        title.setTextSize(176);
+        title.setShadowLayer(30f, 0f, 10f, 0xB3000000);
+        c.drawText("ИТОГИ", 76f, 330f, title);
+        c.drawText("ГОДА", 76f, 500f, title);
+
+        Paint sub = new Paint(Paint.ANTI_ALIAS_FLAG);
+        sub.setTypeface(Typeface.create("sans-serif-medium", Typeface.NORMAL));
+        sub.setColor(0xE6DCE6F5);
+        sub.setTextSize(42);
+        sub.setLetterSpacing(0.10f);
+        sub.setShadowLayer(16f, 0f, 4f, 0x99000000);
+        c.drawText("ШагоСад · " + s.year, 80f, 580f, sub);
+
+        String[] caps = {"ШАГИ ЗА ГОД", "КИЛОМЕТРЫ", "ЛУЧШИЙ ДЕНЬ"};
+        String[] bigs = {num(s.steps), kmText(s.km), num(s.best)};
+        String[] subs = {
+                s.activeDays > 0 ? "≈ " + num(Math.round(s.steps / (float) s.activeDays)) + " в день"
+                        : "пока нет шагов",
+                s.activeDays > 0 ? "≈ " + kmText(s.km / s.activeDays) + " км в день"
+                        : "≈ 0 км в день",
+                s.bestDay.isEmpty() ? "—" : NewYear.dayLabelShort(s.bestDay)
+        };
+
+        float pad = 54f, gap = 26f;
+        float tw = (W - pad * 2 - gap * 2) / 3f;
+        float th = 320f;
+        float ty = H - 70f - th;
+
+        for (int i = 0; i < 3; i++) {
+            float left = pad + i * (tw + gap);
+            RectF r = new RectF(left, ty, left + tw, ty + th);
+
+            Paint fill = new Paint(Paint.ANTI_ALIAS_FLAG);
+            fill.setShader(new LinearGradient(0, ty, 0, ty + th,
+                    new int[]{0xE61C2A46, 0xE60C1424}, null, Shader.TileMode.CLAMP));
+            c.drawRoundRect(r, 46f, 46f, fill);
+
+            Paint stroke = new Paint(Paint.ANTI_ALIAS_FLAG);
+            stroke.setStyle(Paint.Style.STROKE);
+            stroke.setStrokeWidth(3f);
+            stroke.setColor(0x88E8C27A);
+            c.drawRoundRect(r, 46f, 46f, stroke);
+
+            Paint shine = new Paint(Paint.ANTI_ALIAS_FLAG);
+            shine.setShader(new LinearGradient(left + tw * 0.20f, 0, left + tw * 0.80f, 0,
+                    new int[]{0x00FFD772, 0xCCFFD772, 0x00FFD772},
+                    new float[]{0f, 0.5f, 1f}, Shader.TileMode.CLAMP));
+            c.drawRoundRect(new RectF(left + tw * 0.20f, ty + 12f, left + tw * 0.80f, ty + 18f),
+                    3f, 3f, shine);
+
+            Paint capPaint = new Paint(Paint.ANTI_ALIAS_FLAG);
+            capPaint.setTypeface(Typeface.create("sans-serif-medium", Typeface.NORMAL));
+            capPaint.setColor(0xCCDCE6F5);
+            capPaint.setTextAlign(Paint.Align.CENTER);
+            capPaint.setTextSize(26);
+            capPaint.setLetterSpacing(0.06f);
+            c.drawText(caps[i], r.centerX(), ty + 66f, capPaint);
+
+            Paint numPaint = new Paint(Paint.ANTI_ALIAS_FLAG);
+            numPaint.setTypeface(Typeface.create("sans-serif-medium", Typeface.BOLD));
+            numPaint.setColor(0xFFF7EBD2);
+            numPaint.setTextAlign(Paint.Align.CENTER);
+            float size = 62f;
+            numPaint.setTextSize(size);
+            while (size > 28 && numPaint.measureText(bigs[i]) > tw - 36f) {
+                size -= 3f;
+                numPaint.setTextSize(size);
+            }
+            numPaint.setShadowLayer(14f, 0f, 4f, 0x99000000);
+            c.drawText(bigs[i], r.centerX(), ty + 168f, numPaint);
+
+            Paint subPaint = new Paint(Paint.ANTI_ALIAS_FLAG);
+            subPaint.setTypeface(Typeface.create("sans-serif", Typeface.NORMAL));
+            subPaint.setColor(0x99DCE6F5);
+            subPaint.setTextAlign(Paint.Align.CENTER);
+            subPaint.setTextSize(27);
+            c.drawText(subs[i], r.centerX(), ty + 232f, subPaint);
+        }
+
+        return out;
+    }
+
+    /** Число с пробелами между тысячами: 1842360 → «1 842 360». */
+    private static String num(int v) {
+        return String.format(java.util.Locale.US, "%,d", v).replace(',', ' ');
+    }
+
+    /** Километры с одним знаком и запятой: «1 345,2». */
+    private static String kmText(double km) {
+        long whole = (long) Math.floor(km);
+        int frac = (int) Math.round((km - whole) * 10);
+        if (frac >= 10) { whole += 1; frac = 0; }
+        return num((int) whole) + "," + frac;
     }
 
     /** Маленькое превью наряженной ёлки для коллекции: фон, ёлка, гирлянда, игрушки, звезда. */

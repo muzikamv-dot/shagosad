@@ -292,7 +292,9 @@ public class RankingActivity extends android.app.Activity {
             try { av.setArtIndex(Integer.parseInt(f.avatar)); } catch (Exception ignored) { }
         }
         av.setFrame(f.frame);
-        LinearLayout.LayoutParams alp = new LinearLayout.LayoutParams(dp(75), dp(75));
+        // как в профиле: там аватар 130 dp, и в сводке игрока он должен быть того же
+        // размера — на прежних 75 dp человек в рейтинге открывался мелким кружком
+        LinearLayout.LayoutParams alp = new LinearLayout.LayoutParams(dp(130), dp(130));
         alp.rightMargin = dp(14);
         head.addView(av, alp);
 
@@ -324,6 +326,14 @@ public class RankingActivity extends android.app.Activity {
         infoLine(box, "Период", PERIODS[period]);
         infoLine(box, "Шаги", Ui.num(steps) + " " + Ui.pluralWord(steps));
         infoLine(box, "Цветы", Ui.num(flowers) + " " + Ui.flowers(flowers));
+        if (f.today > 0) {
+            infoLine(box, "Сегодня", Ui.num(f.today) + " " + Ui.pluralWord(f.today));
+        }
+        String when = ago(f.updated);
+        if (!when.isEmpty()) infoLine(box, "Обновлено", when);
+        // модель телефона приходит с каждого счёта: у старых версий её нет,
+        // поэтому строка не «пустая», а просто не показывается
+        if (!f.model.isEmpty()) infoLine(box, "Телефон", f.model);
         if (!f.code.isEmpty()) infoLine(box, "Код сада", f.code);
         if (f.anomaly) infoLine(box, "Отметка", "⚠ необычная активность");
 
@@ -351,6 +361,18 @@ public class RankingActivity extends android.app.Activity {
         v.setGravity(Gravity.END);
         row.addView(v);
         parent.addView(row);
+    }
+
+    /** «5 мин назад» — по отметке последнего обновления сада на сервере. */
+    private static String ago(long tsSec) {
+        if (tsSec <= 0) return "";
+        long min = (System.currentTimeMillis() / 1000L - tsSec) / 60L;
+        if (min < 0) min = 0;
+        if (min < 1) return "только что";
+        if (min < 60) return min + " мин назад";
+        long h = min / 60L;
+        if (h < 24) return h + " ч назад";
+        return (h / 24L) + " дн назад";
     }
 
     private View row(int place, Social.Friend f) {
@@ -404,6 +426,17 @@ public class RankingActivity extends android.app.Activity {
         nick.setMaxLines(2);
         nick.setEllipsize(null);
         texts.addView(nick);
+        // когда сад последний раз присылал счёт: свежесть видно сразу,
+        // а не «цифра выглядит свежей, даже если ей неделя»
+        String when = ago(f.updated);
+        if (!when.isEmpty()) {
+            TextView fresh = new TextView(this);
+            fresh.setText("обновлено " + when);
+            fresh.setTextColor(Theme.MUTED);
+            fresh.setTextSize(11.5f);
+            fresh.setPadding(0, dp(2), 0, 0);
+            texts.addView(fresh);
+        }
         LinearLayout.LayoutParams tlp = new LinearLayout.LayoutParams(0,
                 ViewGroup.LayoutParams.WRAP_CONTENT, 1f);
         tlp.rightMargin = dp(12);       // воздух между ником и плашкой

@@ -363,6 +363,26 @@ public class SettingsActivity extends Activity {
         });
         box.addView(battery);
 
+        // ПОМОЩЬ: одна кнопка для всех — проверить, что мешает шагам,
+        // и показать отчёт по телефону (датчик, разрешения, будильники, батарея)
+        box.addView(section("ПОМОЩЬ"));
+        Button diag = row("Диагностика проблем");
+        diag.setOnClickListener(new View.OnClickListener() {
+            @Override public void onClick(View v) {
+                startActivity(new Intent(SettingsActivity.this, DiagnosticsActivity.class));
+            }
+        });
+        box.addView(diag);
+
+        TextView diagHint = new TextView(this);
+        diagHint.setText("Проверит счётчик шагов, разрешения, будильники и настройки батареи — "
+                + "и покажет, что на этом телефоне мешает считать шаги.");
+        diagHint.setTextColor(Theme.FAINT);
+        diagHint.setTextSize(11f);
+        diagHint.setLineSpacing(dp(2), 1f);
+        diagHint.setPadding(dp(16), 0, dp(16), dp(4));
+        box.addView(diagHint);
+
         // ДАННЫЕ
         box.addView(section("ДАННЫЕ"));
         Button saveCopy = row("Сохранить копию прогресса");
@@ -385,6 +405,30 @@ public class SettingsActivity extends Activity {
         testBox.setOrientation(LinearLayout.VERTICAL);
         testBox.setVisibility(View.GONE);
         testBox.addView(section("ТЕСТ И ДИАГНОСТИКА"));
+
+        // Личная рамка «Разработчик»: в магазине её нет, надеть можно только отсюда
+        // и только на телефоне владельца проекта (проверка по ANDROID_ID).
+        if (Shop.devFrameMine(this)) {
+            final Button devFrame = row(devFrameLabel());
+            devFrame.setOnClickListener(new View.OnClickListener() {
+                @Override public void onClick(View v) {
+                    if (game.avatarFrame == Shop.DEV_FRAME) {
+                        game.unequipDevFrame(SettingsActivity.this);
+                        Toast.makeText(SettingsActivity.this,
+                                "Рамка «Разработчик» снята", Toast.LENGTH_SHORT).show();
+                    } else if (game.equipDevFrame(SettingsActivity.this)) {
+                        Toast.makeText(SettingsActivity.this,
+                                "Рамка «Разработчик» надета", Toast.LENGTH_SHORT).show();
+                    } else {
+                        Toast.makeText(SettingsActivity.this,
+                                "Рамка доступна только на телефоне владельца",
+                                Toast.LENGTH_SHORT).show();
+                    }
+                    devFrame.setText(devFrameLabel());
+                }
+            });
+            testBox.addView(devFrame);
+        }
 
         // новогодний ивент: афиша, включение и сброс — только в меню разработчика
         testBox.addView(section("НОВЫЙ ГОД"));
@@ -434,11 +478,13 @@ public class SettingsActivity extends Activity {
             @Override public void onClick(View v) {
                 new AlertDialog.Builder(SettingsActivity.this)
                         .setTitle("Новогодний ивент")
-                        .setMessage("Открытые окошки адвента закроются, украшения с ёлки вернутся в коробку.\n"
-                                + "Обычный прогресс (цветы, шаги, открытки) не тронется.")
+                        .setMessage("Открытые окошки адвента закроются, подарки под ёлкой вернутся в коробки,\n"
+                                + "украшения с ёлки вернутся в коробку. Обычный прогресс (цветы, шаги, открытки) "
+                                + "не тронется. Выданные подарки предметами остаются.")
                         .setPositiveButton("Сбросить", new DialogInterface.OnClickListener() {
                             @Override public void onClick(DialogInterface d, int w) {
                                 game.nyMask = 0;
+                                game.nyGifts = 0;
                                 game.nyPlaced = "";
                                 game.nyCard = false;
                                 game.save(SettingsActivity.this);
@@ -459,7 +505,7 @@ public class SettingsActivity extends Activity {
         testBox.addView(weatherDev);
 
         boolean serviceOn = Steps.serviceEnabled(this);
-        serviceButton = row("Фоновая служба: " + (serviceOn ? "включена" : "выключена"));
+        serviceButton = row("Живое уведомление: " + (serviceOn ? "включено" : "выключено"));
         serviceButton.setOnClickListener(new View.OnClickListener() {
             @Override public void onClick(View v) { toggleService(); }
         });
@@ -1134,7 +1180,7 @@ public class SettingsActivity extends Activity {
             svc.setAction(StepService.ACTION_STOP);
             startService(svc);
         }
-        serviceButton.setText("Фоновая служба: " + (next ? "включена" : "выключена"));
+        serviceButton.setText("Живое уведомление: " + (next ? "включено" : "выключено"));
     }
 
     private void askManual() {
@@ -1176,6 +1222,13 @@ public class SettingsActivity extends Activity {
         if (next == DayPhase.WEATHER_AUTO) Weather.refreshAsync(this);
         Toast.makeText(this, "Погода в саду: " + DayPhase.weatherName(next),
                 Toast.LENGTH_SHORT).show();
+    }
+
+    /** Подпись строки личной рамки «Разработчик» в меню разработчика. */
+    private String devFrameLabel() {
+        return game.avatarFrame == Shop.DEV_FRAME
+                ? "Личная рамка «Разработчик»: снять"
+                : "Личная рамка «Разработчик»: надеть";
     }
 
     private String weatherLabel() {

@@ -1399,15 +1399,19 @@ public class MainActivity extends Activity {
 
         int opened = NewYear.openedCount(game);
         int avail = NewYear.datesIgnored(this) ? NewYear.DAYS : NewYear.availableDays();
+        int gifts = NewYear.giftsOpened(game);
         String subText;
-        if (opened == 0) {
+        if (gifts > 0 || NewYear.giftPending(this, game)) {
+            subText = "Под ёлкой " + gifts + " из " + NewYear.GIFTS + " подарков"
+                    + (NewYear.giftPending(this, game) ? " · сегодня есть новый" : " · все забраны");
+        } else if (opened == 0) {
             subText = "Открой первое окошко адвента и наряди ёлку";
         } else if (opened < avail) {
             subText = "Открыто " + opened + " из " + NewYear.DAYS + " · есть окошко за сегодня";
         } else if (opened < NewYear.DAYS) {
             subText = "Открыто " + opened + " из " + NewYear.DAYS + " · следующее окошко завтра";
         } else {
-            subText = "Открыты все " + NewYear.DAYS + " окошек · игрушки ждут на ёлке";
+            subText = "Открыты все " + NewYear.DAYS + " окошек · подарки под ёлкой с 1 января";
         }
         TextView sub = new TextView(this);
         sub.setText(subText);
@@ -1920,23 +1924,23 @@ public class MainActivity extends Activity {
         FrameLayout avatarBox = new FrameLayout(this);
         // поле вокруг круга: значок стоит в углу контейнера, поэтому не обрезается
         // и не наезжает на обводку аватарки
-        int boxSide = 156;           // вью 118 dp и по 19 dp поля вокруг
+        int boxSide = 172;           // вью 130 dp и по 21 dp поля вокруг
         avatar = new AvatarView(this);
         avatar.setClickable(true);
         avatar.setOnClickListener(new View.OnClickListener() {
             @Override public void onClick(View v) { pickAvatar(); }
         });
-        FrameLayout.LayoutParams avP = new FrameLayout.LayoutParams(dp(118), dp(118));
+        FrameLayout.LayoutParams avP = new FrameLayout.LayoutParams(dp(130), dp(130));
         avP.gravity = Gravity.CENTER;
         avatarBox.addView(avatar, avP);
 
         EditBadge avatarPen = new EditBadge(this);
-        FrameLayout.LayoutParams penP = new FrameLayout.LayoutParams(dp(19), dp(19));
+        FrameLayout.LayoutParams penP = new FrameLayout.LayoutParams(dp(21), dp(21));
         // значок сидит снаружи круга: отрицательные отступы выносят его за обводку
         penP.gravity = Gravity.TOP | Gravity.RIGHT;
         // ставим значок точно на угол круга, но снаружи: расстояние больше суммы радиусов
-        penP.rightMargin = dp(16);
-        penP.topMargin = dp(16);
+        penP.rightMargin = dp(18);
+        penP.topMargin = dp(18);
         avatarPen.setClickable(true);
         avatarPen.setOnClickListener(new View.OnClickListener() {
             @Override public void onClick(View v) { pickAvatar(); }
@@ -2738,10 +2742,10 @@ public class MainActivity extends Activity {
                 && !p.getBoolean("asked_battery_free", false)) {
             p.edit().putBoolean("asked_battery_free", true).apply();
             new AlertDialog.Builder(this)
-                    .setTitle("Работа в фоне")
-                    .setMessage("Чтобы будильник полуночи не уснул вместе с телефоном, "
-                            + "откройте список приложений, найдите ШагоСад и выберите "
-                            + "«Без ограничений» или «Разрешить работу в фоне».")
+                    .setTitle("Экономия батареи")
+                    .setMessage("Чтобы будильники не засыпали вместе с телефоном, "
+                            + "откройте список приложений, найдите ШагоСад и выберите «Без ограничений» "
+                            + "(на разных телефонах — «Не ограничивать»).")
                     .setPositiveButton("Открыть", new DialogInterface.OnClickListener() {
                         @Override public void onClick(DialogInterface d, int w) {
                             try {

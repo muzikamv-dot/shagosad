@@ -132,6 +132,239 @@ public final class NewYear {
         return ctx.getResources().getIdentifier(name, "drawable", ctx.getPackageName());
     }
 
+    // ---- подарки под ёлкой: 1–8 января, по одному в день ----
+
+    /** Сколько подарков под ёлкой. */
+    public static final int GIFTS = 8;
+
+    /** Забран ли подарок дня (1…8). */
+    public static boolean giftOpen(GameState game, int day) {
+        if (day < 1 || day > GIFTS) return false;
+        return (game.nyGifts & (1 << (day - 1))) != 0;
+    }
+
+    /** Пометить подарок забранным. true — забрали впервые. */
+    public static boolean openGift(GameState game, int day) {
+        if (day < 1 || day > GIFTS) return false;
+        int bit = 1 << (day - 1);
+        if ((game.nyGifts & bit) != 0) return false;
+        game.nyGifts |= bit;
+        return true;
+    }
+
+    /** Сколько подарков уже забрано. */
+    public static int giftsOpened(GameState game) {
+        int n = 0;
+        for (int i = 0; i < GIFTS; i++) {
+            if ((game.nyGifts & (1 << i)) != 0) n++;
+        }
+        return n;
+    }
+
+    /** Когда подарочная неделя началась: 1 января. */
+    public static long giftStart() {
+        return at(seasonYear() + 1, java.util.Calendar.JANUARY, 1, 0, 0, 0);
+    }
+
+    /**
+     * Сколько подарков уже по календарю доступно: 1 января — один, 2 января — два,
+     * с 8 января — все восемь. Пропущенные не сгорают, как и окошки адвента.
+     */
+    public static int giftDaysCame() {
+        long now = System.currentTimeMillis();
+        java.util.Calendar c = java.util.Calendar.getInstance();
+        c.setTimeInMillis(giftStart());
+        int came = 0;
+        for (int i = 0; i < GIFTS; i++) {
+            if (c.getTimeInMillis() > now) break;
+            came++;
+            c.add(java.util.Calendar.DAY_OF_MONTH, 1);
+        }
+        return came;
+    }
+
+    /** Можно ли сейчас забрать подарок дня. */
+    public static boolean isGiftAvailable(Context ctx, int day) {
+        if (day < 1 || day > GIFTS) return false;
+        if (datesIgnored(ctx)) return true;
+        return day <= giftDaysCame();
+    }
+
+    /** Есть ли под ёлкой подарок, который ещё не забрали. */
+    public static boolean giftPending(Context ctx, GameState game) {
+        for (int day = 1; day <= GIFTS; day++) {
+            if (!giftOpen(game, day) && isGiftAvailable(ctx, day)) return true;
+        }
+        return false;
+    }
+
+    /** Дата подарка: «5 января». */
+    public static String giftLabel(int day) {
+        return day + " января";
+    }
+
+    // ---- что лежит в подарках ----
+
+    public static final int GIFT_SEED = 0;
+    public static final int GIFT_HOE = 1;
+    public static final int GIFT_SHOVEL = 2;
+    public static final int GIFT_GARDENER = 3;
+    public static final int GIFT_POINTS = 4;
+    public static final int GIFT_FRAME = 5;
+
+    /** День → что лежит в коробке. Порядок фиксирован, чтобы подарки не «прыгали». */
+    private static final int[] GIFT_KIND = {
+            GIFT_SEED, GIFT_HOE, GIFT_POINTS, GIFT_SHOVEL,
+            GIFT_POINTS, GIFT_GARDENER, GIFT_POINTS, GIFT_FRAME
+    };
+    /** День → сколько штук или очков (для семечка и рамки — 0). */
+    private static final int[] GIFT_VALUE = {0, 1, 150, 1, 200, 1, 300, 0};
+
+    public static int giftKind(int day) {
+        int d = Math.max(1, Math.min(GIFTS, day));
+        return GIFT_KIND[d - 1];
+    }
+
+    public static int giftValue(int day) {
+        int d = Math.max(1, Math.min(GIFTS, day));
+        return GIFT_VALUE[d - 1];
+    }
+
+    /** Название подарка — крупная строка в окне. */
+    public static String giftTitle(int day) {
+        switch (giftKind(day)) {
+            case GIFT_SEED: return Rare.name(Rare.STAR);
+            case GIFT_HOE: return "Тяпка";
+            case GIFT_SHOVEL: return "Лопата";
+            case GIFT_GARDENER: return "Садовник";
+            case GIFT_FRAME: return Shop.FRAME_NAMES[Shop.GIFT_FRAME];
+            default: return "+" + giftValue(day) + " очков";
+        }
+    }
+
+    /** Пояснение — мелкая строка в окне. */
+    public static String giftText(int day) {
+        switch (giftKind(day)) {
+            case GIFT_SEED:
+                return "Семечко ляжет в инвентарь: посади его на грядку и полей десять раз — "
+                        + "вырастет рождественская звезда.";
+            case GIFT_HOE:
+                return "Садовый инструмент: убирает сорняки с грядки.";
+            case GIFT_SHOVEL:
+                return "Садовый инструмент: выкапывает засохший цветок и освобождает грядку.";
+            case GIFT_GARDENER:
+                return "Садовник поливает грядку сам, пока копится вода.";
+            case GIFT_FRAME:
+                return "Новая рамка аватара. В продаже её нет: надень её в магазине, "
+                        + "на вкладке «Украшения», и она останется навсегда.";
+            default:
+                return "Очки начисляются сразу — можно тратить на рамки и инструменты.";
+        }
+    }
+
+    /** Картинка подарка; null — вместо неё показываем крупное число очков. */
+    public static String giftIcon(int day) {
+        switch (giftKind(day)) {
+            case GIFT_SEED: return "ny_star_seed_icon";
+            case GIFT_HOE: return "tool_hoe";
+            case GIFT_SHOVEL: return "tool_shovel";
+            case GIFT_GARDENER: return "tool_gardener";
+            case GIFT_FRAME: return "ny_frame_4";
+            default: return null;
+        }
+    }
+
+    /**
+     * Забрать подарок: выдаёт награду и помечает день. false — уже забирали.
+     * Сохранять состояние — вызывающей стороне (game.save).
+     */
+    public static boolean claimGift(GameState game, int day) {
+        if (!openGift(game, day)) return false;
+        switch (giftKind(day)) {
+            case GIFT_SEED:
+                game.buyRareSeed(Rare.STAR);
+                break;
+            case GIFT_HOE:
+                game.hoes += giftValue(day);
+                break;
+            case GIFT_SHOVEL:
+                game.shovels += giftValue(day);
+                break;
+            case GIFT_GARDENER:
+                game.gardeners += giftValue(day);
+                break;
+            case GIFT_FRAME:
+                if (!game.ownedFrames.contains(Shop.GIFT_FRAME)) {
+                    game.ownedFrames.add(Shop.GIFT_FRAME);
+                }
+                break;
+            default:
+                game.earn(giftValue(day));
+                break;
+        }
+        return true;
+    }
+
+    // ---- итоги года: отдельная кнопка с 1 января до конца ивента ----
+
+    /**
+     * Показывать ли «Итоги года». Кнопка живёт только в январе — с 1 января и до конца
+     * ивента (12 января), как просил владелец. В тестовом режиме даты не проверяются.
+     */
+    public static boolean summaryAvailable(Context ctx) {
+        if (!active(ctx)) return false;
+        if (datesIgnored(ctx)) return true;
+        java.util.Calendar c = java.util.Calendar.getInstance();
+        return c.get(java.util.Calendar.MONTH) == java.util.Calendar.JANUARY;
+    }
+
+    /** Итоги календарного года, которым закончился сезон (в январе — прошедший год). */
+    public static final class Summary {
+        public int year;
+        public int steps;
+        public int activeDays;
+        public int best;
+        /** Лучший день ключом «2026-10-14»; пусто, если шагов не было. */
+        public String bestDay = "";
+        public double km;
+    }
+
+    /**
+     * Шаги за год, километры и лучший день. Считаем по сохранённым дневным итогам
+     * и журналу — то, что отдаёт mergedDays (ключи вида «2026-10-14»).
+     */
+    public static Summary summary(Context ctx) {
+        Summary s = new Summary();
+        s.year = seasonYear();
+        String prefix = s.year + "-";
+        java.util.LinkedHashMap<String, Integer> days = Steps.mergedDays(ctx);
+        for (java.util.Map.Entry<String, Integer> en : days.entrySet()) {
+            String key = en.getKey();
+            if (key == null || !key.startsWith(prefix)) continue;
+            int v = Math.max(0, en.getValue());
+            s.steps += v;
+            if (v > 0) s.activeDays++;
+            if (v > s.best) {
+                s.best = v;
+                s.bestDay = key;
+            }
+        }
+        s.km = s.steps * Steps.strideMeters(ctx) / 1000.0;
+        return s;
+    }
+
+    /** Ключ дня → «14 октября». */
+    public static String dayLabelShort(String key) {
+        try {
+            String[] p = key.split("-");
+            int day = Integer.parseInt(p[2]);
+            int month = Integer.parseInt(p[1]);
+            return day + " " + MONTHS[Math.max(0, Math.min(11, month - 1))];
+        } catch (Exception e) {
+            return "";
+        }
+    }
+
     // ---- окно ивента: 1 декабря … 31 января ----
 
     public static final String PREF_MODE = "ny_mode";        // 0 по датам, 1 включён, 2 выключен

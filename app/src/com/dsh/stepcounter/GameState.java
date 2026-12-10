@@ -128,6 +128,11 @@ public class GameState {
     // ---- новогодний ивент: адвент-календарь и украшенная ёлка ----
     /** Какие окошки адвента открыты: бит (day-1) = 1. */
     public int nyMask = 0;
+    /**
+     * Какие подарки из-под ёлки забраны: бит (day-1) = 1, дни 1–8 января.
+     * Отдельное поле, потому что в nyMask все 31 бит уже заняты адвентом.
+     */
+    public int nyGifts = 0;
     /** Украшения на ёлке: "id:x,y;id:x,y" — координаты в долях площади сцены (0..1). */
     public String nyPlaced = "";
 
@@ -317,6 +322,7 @@ public class GameState {
             g.rareBought.add(legacyRare);
         }
         g.nyMask = o.optInt("nyMask", 0);
+        g.nyGifts = o.optInt("nyGifts", 0);
         g.nyPlaced = o.optString("nyPlaced", "");
         g.nyCard = o.optBoolean("nyCard", false);
             g.hoes = o.optInt("hoes", 0);
@@ -474,6 +480,30 @@ public class GameState {
         return g;
     }
 
+    /**
+     * Личная рамка «Разработчик» (картинка frame_12): сама не появляется и в магазине её нет.
+     * Надеть её можно только из меню разработчика и только на телефоне владельца проекта.
+     */
+    public boolean devFrameAllowed(Context ctx) {
+        return Shop.devFrameMine(ctx);
+    }
+
+    /** Надеть личную рамку разработчика (вызывается только из меню разработчика). */
+    public boolean equipDevFrame(Context ctx) {
+        if (!devFrameAllowed(ctx)) return false;
+        if (!ownedFrames.contains(Shop.DEV_FRAME)) ownedFrames.add(Shop.DEV_FRAME);
+        avatarFrame = Shop.DEV_FRAME;
+        save(ctx);
+        return true;
+    }
+
+    /** Снять личную рамку разработчика: она снова становится недоступной. */
+    public void unequipDevFrame(Context ctx) {
+        if (avatarFrame == Shop.DEV_FRAME) avatarFrame = 0;
+        ownedFrames.remove(Integer.valueOf(Shop.DEV_FRAME));
+        save(ctx);
+    }
+
     /** Обнулить игровой прогресс, сохранив ник и аватар. */
     public void resetProgress() {
         water = 0;
@@ -499,6 +529,7 @@ public class GameState {
         rareSeeds.clear();
         rareBought.clear();
         nyMask = 0;
+        nyGifts = 0;
         nyPlaced = "";
         nyCard = false;
         stage[0] = 0;
@@ -556,8 +587,13 @@ public class GameState {
         return Math.max(1, d + 1);
     }
 
-    /** Купить окантовку за очки. Дорогие рамки ещё и требуют уровня. */    public boolean buyFrame(int id) {
+    /**
+     * Купить окантовку за очки. Дорогие рамки ещё и требуют уровня.
+     * Подарочные рамки (праздничная) в магазине не продаются — их выдают из-под ёлки.
+     */
+    public boolean buyFrame(int id) {
         if (id <= 0 || id >= Shop.FRAME_PRICES.length) return false;
+        if (!Shop.forSale(id)) return false;
         if (ownedFrames.contains(id)) return false;
         if (level() < Shop.FRAME_LEVEL[id]) return false;
         int price = Shop.FRAME_PRICES[id];
@@ -681,6 +717,7 @@ public class GameState {
         for (Integer id : rareBought) rbOut.put(id.intValue());
         o.put("rareBought", rbOut);
         o.put("nyMask", nyMask);
+        o.put("nyGifts", nyGifts);
         o.put("nyPlaced", nyPlaced);
         o.put("nyCard", nyCard);
             o.put("points", points);
