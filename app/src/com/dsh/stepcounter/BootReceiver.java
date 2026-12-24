@@ -22,12 +22,12 @@ public class BootReceiver extends BroadcastReceiver {
         }
 
         Context app = context.getApplicationContext();
+        // Без согласия не только не поднимаем службу, но и не ставим будильники.
+        if (!ConsentActivity.agreed(app)) return;
         AlarmScheduler.schedule(app);
         SyncJobService.schedule(app);
         AlarmScheduler.scheduleSync(app);
 
-        // без согласия на обработку данных служба не поднимается
-        if (!ConsentActivity.agreed(app)) return;
         boolean serviceOn = Steps.serviceEnabled(app);
         if (!serviceOn) {
             Log.i(TAG, "служба выключена — работаем в экономном режиме");

@@ -1,12 +1,10 @@
 package com.dsh.stepcounter;
 
 import android.app.Activity;
-import android.content.Intent;
 import android.graphics.Canvas;
 import android.graphics.Color;
 import android.graphics.Paint;
 import android.graphics.RectF;
-import android.graphics.Typeface;
 import android.graphics.drawable.GradientDrawable;
 import android.os.Bundle;
 import android.util.TypedValue;
@@ -14,6 +12,8 @@ import android.view.Gravity;
 import android.view.View;
 import android.view.ViewGroup;
 import android.view.WindowInsets;
+import android.widget.Button;
+import android.widget.FrameLayout;
 import android.widget.LinearLayout;
 import android.widget.ScrollView;
 import android.widget.TextView;
@@ -31,10 +31,11 @@ public class StatsActivity extends Activity {
     private GameState game;
 
     // выезжающая панель статистики за день
-    private android.widget.FrameLayout host;
-    private android.view.View dayPanel;
-    private android.view.View dayScrim;
-    private android.widget.TextView dayTitle, daySteps, dayKm, dayTime, daySpeed, dayKcal, dayHint;
+    private FrameLayout host;
+    private LinearLayout mainRoot;
+    private View dayPanel;
+    private View dayScrim;
+    private TextView dayTitle, daySteps, dayKm, dayTime, daySpeed, dayKcal, dayHint;
     private DayHoursView dayChart;
 
     @Override
@@ -63,6 +64,11 @@ public class StatsActivity extends Activity {
                 getResources().getDisplayMetrics()));
     }
 
+    /** Системный шрифт 200% и крупнее: карточки перестраиваются в строки, а не в колонки. */
+    private boolean isBigFont() {
+        return getResources().getConfiguration().fontScale >= 1.5f;
+    }
+
     private int stepsToday() {
         // кэш читаем только за сегодня — иначе до первого замера покажет вчерашнее
         int cached = Steps.cachedToday(this);
@@ -84,15 +90,16 @@ public class StatsActivity extends Activity {
     }
 
     private View build() {
-        final int pad = dp(16);
+        final int pad = dp(Ui.SCREEN_PAD);
 
         LinearLayout root = new LinearLayout(this);
+        mainRoot = root;
         root.setOrientation(LinearLayout.VERTICAL);
-        root.setBackground(new GradientDrawable(GradientDrawable.Orientation.TL_BR,
-                new int[]{Theme.BG_TOP, Theme.BG_BOTTOM}));
+        root.setBackgroundColor(Theme.BG_TOP);
         root.setOnApplyWindowInsetsListener(new View.OnApplyWindowInsetsListener() {
             @Override public WindowInsets onApplyWindowInsets(View v, WindowInsets in) {
-                v.setPadding(0, in.getSystemWindowInsetTop(), 0, in.getSystemWindowInsetBottom());
+                v.setPadding(pad, in.getSystemWindowInsetTop() + dp(Ui.S2),
+                        pad, in.getSystemWindowInsetBottom() + dp(Ui.S2));
                 return in;
             }
         });
@@ -101,22 +108,29 @@ public class StatsActivity extends Activity {
         LinearLayout head = new LinearLayout(this);
         head.setOrientation(LinearLayout.HORIZONTAL);
         head.setGravity(Gravity.CENTER_VERTICAL);
-        head.setPadding(pad, dp(12), pad, dp(6));
+        head.setPadding(0, dp(Ui.S2), 0, dp(Ui.S2));
 
         TextView title = new TextView(this);
-        title.setText("СТАТИСТИКА");
+        title.setText("Статистика");
         title.setTextColor(Theme.ACCENT_SOFT);
         title.setTextSize(Ui.T_TITLE);
-        title.setLetterSpacing(0.10f);
-        title.setTypeface(Typeface.create("sans-serif-medium", Typeface.NORMAL));
+        Ui.capTitle(title);
+        title.setTypeface(Ui.medium());
         head.addView(title, new LinearLayout.LayoutParams(0,
                 ViewGroup.LayoutParams.WRAP_CONTENT, 1f));
 
-        TextView close = new TextView(this);
-        close.setText("закрыть");
+        Button close = new Button(this);
+        close.setText("Закрыть");
+        close.setAllCaps(false);
         close.setTextColor(Theme.MUTED);
-        close.setTextSize(12);
-        close.setPadding(dp(8), dp(6), 0, dp(6));
+        close.setTextSize(Ui.T_CAPTION);
+        close.setBackground(null);
+        close.setPadding(dp(Ui.S3), 0, dp(Ui.S2), 0);
+        close.setMinHeight(dp(Ui.TOUCH));
+        close.setMinimumHeight(dp(Ui.TOUCH));
+        close.setMinWidth(dp(Ui.TOUCH));
+        close.setMinimumWidth(dp(Ui.TOUCH));
+        close.setContentDescription("Закрыть статистику");
         close.setOnClickListener(new View.OnClickListener() {
             @Override public void onClick(View v) { finish(); }
         });
@@ -127,7 +141,7 @@ public class StatsActivity extends Activity {
         ScrollView scroll = new ScrollView(this);
         LinearLayout col = new LinearLayout(this);
         col.setOrientation(LinearLayout.VERTICAL);
-        col.setPadding(pad, dp(8), pad, dp(24));
+        col.setPadding(0, dp(Ui.S2), 0, dp(Ui.S4));
         scroll.addView(col);
         root.addView(scroll, new LinearLayout.LayoutParams(
                 ViewGroup.LayoutParams.MATCH_PARENT, 0, 1f));
@@ -172,11 +186,11 @@ public class StatsActivity extends Activity {
         int normsStreak = Steps.stepsStreak(this, game.goal);
         int actStreak = Steps.activityStreak(this);
 
-        col.addView(section("РЕКОРДЫ"));
+        col.addView(section("Рекорды"));
         col.addView(card(new String[][]{
                 {fmt(best), "лучший день"},
                 {fmt(avgMonth), "средн. за месяц"},
-                {actStreak + " дн.", "серия активности"},
+                {actStreak + " дн.", "серия дней"},
                 {normsStreak + " дн.", "серия нормы"}
         }));
         col.addView(card(new String[][]{
@@ -189,16 +203,16 @@ public class StatsActivity extends Activity {
         // недельная цель = семь дневных норм и меняется вместе с нормой
         final int weekGoal = Math.max(1000, game.goal) * 7;
         int percent = Math.min(100, Math.round(sumWeek * 100f / weekGoal));
-        col.addView(section("НЕДЕЛЯ"));
+        col.addView(section("Неделя"));
         col.addView(weekCard(sumWeek, weekGoal, percent));
 
         // ---------- календарь месяца ----------
-        col.addView(section("КАЛЕНДАРЬ"));
+        col.addView(section("Календарь"));
         col.addView(calendarBlock());
 
         // панель за день живёт поверх содержимого и выезжает сверху
-        host = new android.widget.FrameLayout(this);
-        host.addView(root, new android.widget.FrameLayout.LayoutParams(
+        host = new FrameLayout(this);
+        host.addView(root, new FrameLayout.LayoutParams(
                 ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT));
         buildDayPanel();
         return host;
@@ -207,22 +221,26 @@ public class StatsActivity extends Activity {
 
     /** Панель «статистика за день»: карточка с цифрами и графиком по часам. */
     private void buildDayPanel() {
-        // затемнение: тап по нему закрывает панель
-        dayScrim = new android.view.View(this);
-        dayScrim.setBackgroundColor(0x99000000);
-        dayScrim.setVisibility(android.view.View.GONE);
-        dayScrim.setOnClickListener(new android.view.View.OnClickListener() {
-            @Override public void onClick(android.view.View v) { hideDayPanel(); }
+        // Под затемнением остаётся ровный фон темы: сама страница на время
+        // открытой карточки дня убирается с экрана и из обхода TalkBack.
+        host.setBackgroundColor(Theme.BG_TOP);
+        // затемнение: тап по нему закрывает панель; плоский тон темы без «стекла»
+        dayScrim = new View(this);
+        dayScrim.setBackgroundColor(Theme.BG_TOP);
+        dayScrim.setAlpha(0.72f);
+        dayScrim.setVisibility(View.GONE);
+        dayScrim.setContentDescription("Закрыть статистику за день");
+        dayScrim.setOnClickListener(new View.OnClickListener() {
+            @Override public void onClick(View v) { hideDayPanel(); }
         });
-        host.addView(dayScrim, new android.widget.FrameLayout.LayoutParams(
+        host.addView(dayScrim, new FrameLayout.LayoutParams(
                 ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT));
 
         LinearLayout panel = new LinearLayout(this);
         panel.setOrientation(LinearLayout.VERTICAL);
-        android.graphics.drawable.GradientDrawable bg = new android.graphics.drawable.GradientDrawable(
-                android.graphics.drawable.GradientDrawable.Orientation.TOP_BOTTOM,
-                new int[]{Theme.SURFACE_HI, Theme.BG_BOTTOM});
-        float r = dp(22);
+        GradientDrawable bg = new GradientDrawable();
+        bg.setColor(Theme.SURFACE);
+        float r = dp(Ui.R_LARGE);
         bg.setCornerRadii(new float[]{0, 0, 0, 0, r, r, r, r});
         bg.setStroke(dp(1), Theme.STROKE);
         panel.setBackground(bg);
@@ -232,88 +250,188 @@ public class StatsActivity extends Activity {
             int id = getResources().getIdentifier("status_bar_height", "dimen", "android");
             if (id > 0) statusH = getResources().getDimensionPixelSize(id);
         } catch (Exception ignored) { }
-        panel.setPadding(dp(16), dp(14) + statusH, dp(16), dp(18));
+        panel.setPadding(dp(Ui.SCREEN_PAD), dp(Ui.S3) + statusH,
+                dp(Ui.SCREEN_PAD), dp(Ui.S4));
 
-        // шапка: дата и крестик
+        // шапка: дата и кнопка закрытия
         LinearLayout head = new LinearLayout(this);
         head.setOrientation(LinearLayout.HORIZONTAL);
         head.setGravity(Gravity.CENTER_VERTICAL);
-        dayTitle = new android.widget.TextView(this);
+        dayTitle = new TextView(this);
         dayTitle.setTextColor(Theme.TEXT);
-        dayTitle.setTextSize(15);
+        dayTitle.setTextSize(18f);
         dayTitle.setTypeface(Ui.medium());
         head.addView(dayTitle, new LinearLayout.LayoutParams(0,
                 ViewGroup.LayoutParams.WRAP_CONTENT, 1f));
-        android.widget.TextView close = new android.widget.TextView(this);
-        close.setText("закрыть");
+        Button close = new Button(this);
+        close.setText("Закрыть");
+        close.setAllCaps(false);
         close.setTextColor(Theme.ACCENT_SOFT);
-        close.setTextSize(12);
-        close.setPadding(dp(10), dp(4), dp(2), dp(4));
-        close.setOnClickListener(new android.view.View.OnClickListener() {
-            @Override public void onClick(android.view.View v) { hideDayPanel(); }
+        close.setTextSize(Ui.T_CAPTION);
+        close.setBackground(null);
+        close.setPadding(dp(Ui.S3), 0, dp(Ui.S2), 0);
+        close.setMinHeight(dp(Ui.TOUCH));
+        close.setMinimumHeight(dp(Ui.TOUCH));
+        close.setMinWidth(dp(Ui.TOUCH));
+        close.setMinimumWidth(dp(Ui.TOUCH));
+        close.setContentDescription("Закрыть карточку дня");
+        close.setOnClickListener(new View.OnClickListener() {
+            @Override public void onClick(View v) { hideDayPanel(); }
         });
         head.addView(close);
         panel.addView(head);
 
         // цифры за день
-        LinearLayout row = new LinearLayout(this);
-        row.setOrientation(LinearLayout.HORIZONTAL);
-        LinearLayout.LayoutParams rp = new LinearLayout.LayoutParams(
-                ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT);
-        rp.topMargin = dp(10);
-        panel.addView(row, rp);
+        final boolean bigFont = isBigFont();
+        LinearLayout content = panel;
+        if (bigFont) {
+            // при 200% панель выше экрана: шапка остаётся, содержимое прокручивается
+            PanelScroll scroller = new PanelScroll(
+                    Math.round(getResources().getDisplayMetrics().heightPixels * 0.7f));
+            content = new LinearLayout(this);
+            content.setOrientation(LinearLayout.VERTICAL);
+            scroller.addView(content, new FrameLayout.LayoutParams(
+                    ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT));
+            panel.addView(scroller, new LinearLayout.LayoutParams(
+                    ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT));
+        }
 
-        daySteps = dayCell(row, "шаги", 1f);
-        dayKm = dayCell(row, "км", 1f);
-        dayTime = dayCell(row, "в движении", 1.3f);
-        daySpeed = dayCell(row, "скорость", 1f);
-        dayKcal = dayCell(row, "ккал", 1f);
+        if (bigFont) {
+            LinearLayout list = new LinearLayout(this);
+            list.setOrientation(LinearLayout.VERTICAL);
+            LinearLayout.LayoutParams lp = new LinearLayout.LayoutParams(
+                    ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT);
+            lp.topMargin = dp(Ui.S2);
+            content.addView(list, lp);
+
+            daySteps = valueRow(list, "", "шаги", 16f, 0);
+            dayKm = valueRow(list, "", "км", 16f, Ui.S2);
+            dayTime = valueRow(list, "", "в пути", 16f, Ui.S2);
+            daySpeed = valueRow(list, "", "скорость", 16f, Ui.S2);
+            dayKcal = valueRow(list, "", "ккал", 16f, Ui.S2);
+        } else {
+            LinearLayout row = new LinearLayout(this);
+            row.setOrientation(LinearLayout.HORIZONTAL);
+            LinearLayout.LayoutParams rp = new LinearLayout.LayoutParams(
+                    ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT);
+            rp.topMargin = dp(Ui.S2);
+            content.addView(row, rp);
+
+            // «в пути» («1 ч 24 мин») и «скорость» («12,5 км/ч») шире остальных:
+            // раньше пять равных колонок прижимали их к самым границам ячеек.
+            daySteps = dayCell(row, "шаги", 1.1f);
+            dayKm = dayCell(row, "км", 0.8f);
+            dayTime = dayCell(row, "в пути", 1.4f);
+            daySpeed = dayCell(row, "скорость", 1.4f);
+            dayKcal = dayCell(row, "ккал", 0.8f);
+        }
 
         dayChart = new DayHoursView(this);
         LinearLayout.LayoutParams cp = new LinearLayout.LayoutParams(
                 ViewGroup.LayoutParams.MATCH_PARENT, dp(120));
-        cp.topMargin = dp(12);
-        panel.addView(dayChart, cp);
+        cp.topMargin = dp(Ui.S3);
+        content.addView(dayChart, cp);
 
-        dayHint = new android.widget.TextView(this);
-        dayHint.setTextColor(Theme.FAINT);
-        dayHint.setTextSize(10.5f);
+        dayHint = new TextView(this);
+        dayHint.setTextColor(Theme.MUTED);
+        dayHint.setTextSize(Ui.T_CAPTION);
+        dayHint.setLineSpacing(dp(2), 1f);
         LinearLayout.LayoutParams hp = new LinearLayout.LayoutParams(
                 ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT);
-        hp.topMargin = dp(6);
-        panel.addView(dayHint, hp);
+        hp.topMargin = dp(Ui.S2);
+        content.addView(dayHint, hp);
 
         dayPanel = panel;
-        dayPanel.setVisibility(android.view.View.GONE);
-        android.widget.FrameLayout.LayoutParams pp = new android.widget.FrameLayout.LayoutParams(
+        dayPanel.setVisibility(View.GONE);
+        FrameLayout.LayoutParams pp = new FrameLayout.LayoutParams(
                 ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT);
         pp.gravity = Gravity.TOP;
         host.addView(dayPanel, pp);
     }
 
+    /**
+     * ScrollView с предельной высотой: при крупном шрифте содержимое панели дня
+     * прокручивается, а шапка с кнопкой «Закрыть» остаётся на месте и затемнение
+     * снизу не пропадает.
+     */
+    private final class PanelScroll extends ScrollView {
+        private final int maxHeight;
+
+        PanelScroll(int maxHeight) {
+            super(StatsActivity.this);
+            this.maxHeight = maxHeight;
+        }
+
+        @Override
+        protected void onMeasure(int widthMeasureSpec, int heightMeasureSpec) {
+            int mode = View.MeasureSpec.getMode(heightMeasureSpec);
+            int size = View.MeasureSpec.getSize(heightMeasureSpec);
+            if (mode == View.MeasureSpec.UNSPECIFIED) {
+                heightMeasureSpec = View.MeasureSpec.makeMeasureSpec(maxHeight,
+                        View.MeasureSpec.AT_MOST);
+            } else if (size > maxHeight) {
+                heightMeasureSpec = View.MeasureSpec.makeMeasureSpec(maxHeight, mode);
+            }
+            super.onMeasure(widthMeasureSpec, heightMeasureSpec);
+        }
+    }
+
+    /**
+     * Строка «значение — подпись» для большого системного шрифта: значение слева,
+     * подпись занимает остаток ширины и переносится по словам, ничего не обрезая.
+     */
+    private TextView valueRow(LinearLayout parent, String valueText, String labelText,
+                              float valueSp, int topMarginDp) {
+        LinearLayout row = new LinearLayout(this);
+        row.setOrientation(LinearLayout.HORIZONTAL);
+        row.setGravity(Gravity.CENTER_VERTICAL);
+        LinearLayout.LayoutParams rp = new LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT);
+        if (topMarginDp > 0) rp.topMargin = dp(topMarginDp);
+        parent.addView(row, rp);
+
+        TextView value = new TextView(this);
+        value.setText(valueText);
+        value.setTextColor(Theme.TEXT);
+        value.setTextSize(valueSp);
+        value.setTypeface(Ui.medium());
+        row.addView(value, new LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT));
+
+        TextView label = new TextView(this);
+        label.setText(labelText);
+        label.setTextColor(Theme.MUTED);
+        label.setTextSize(Ui.T_CAPTION);
+        label.setPadding(dp(Ui.S2), 0, 0, 0);
+        row.addView(label, new LinearLayout.LayoutParams(0,
+                ViewGroup.LayoutParams.WRAP_CONTENT, 1f));
+        return value;
+    }
+
     /** Маленькая ячейка «число + подпись». */
-    private android.widget.TextView dayCell(LinearLayout parent, String caption, float weight) {
+    private TextView dayCell(LinearLayout parent, String caption, float weight) {
         LinearLayout box = new LinearLayout(this);
         box.setOrientation(LinearLayout.VERTICAL);
         box.setGravity(Gravity.CENTER_HORIZONTAL);
+        box.setPadding(dp(2), 0, dp(2), 0);
         parent.addView(box, new LinearLayout.LayoutParams(0,
                 ViewGroup.LayoutParams.WRAP_CONTENT, weight));
 
-        android.widget.TextView value = new android.widget.TextView(this);
+        TextView value = new TextView(this);
         value.setTextColor(Theme.TEXT);
-        value.setTextSize(15);
-        value.setTypeface(Ui.light());
+        value.setTextSize(16);
+        value.setTypeface(Ui.medium());
         value.setGravity(Gravity.CENTER_HORIZONTAL);
-        // в панели пять ячеек: «1 ч 24 мин» должно влезать целиком, без сжатия
+        // в панели пять ячеек: «1 ч 24 мин» должно влезать целиком, без сжатия ниже 14 sp
         value.setSingleLine(true);
-        value.setAutoSizeTextTypeUniformWithConfiguration(12, 15, 1,
+        value.setAutoSizeTextTypeUniformWithConfiguration(14, 16, 1,
                 TypedValue.COMPLEX_UNIT_SP);
         box.addView(value);
 
-        android.widget.TextView cap = new android.widget.TextView(this);
+        TextView cap = new TextView(this);
         cap.setText(caption);
-        cap.setTextColor(Theme.FAINT);
-        cap.setTextSize(8.5f);
+        cap.setTextColor(Theme.MUTED);
+        cap.setTextSize(Ui.T_CAPTION);
         cap.setGravity(Gravity.CENTER_HORIZONTAL);
         box.addView(cap);
         return value;
@@ -351,12 +469,17 @@ public class StatsActivity extends Activity {
         } else {
             dayHint.setText("шаги за день: " + fmt(steps));
         }
-
-        dayScrim.setVisibility(android.view.View.VISIBLE);
-        dayPanel.setVisibility(android.view.View.VISIBLE);
+        // DayHoursView сам обновляет доступное описание по часам — не перекрываем его
+        dayScrim.setVisibility(View.VISIBLE);
+        dayPanel.setVisibility(View.VISIBLE);
+        if (mainRoot != null) {
+            mainRoot.setVisibility(View.INVISIBLE);
+            mainRoot.setImportantForAccessibility(
+                    View.IMPORTANT_FOR_ACCESSIBILITY_NO_HIDE_DESCENDANTS);
+        }
         dayPanel.post(new Runnable() {
             @Override public void run() {
-                dayPanel.setTranslationY(-dayPanel.getHeight() - dp(10));
+                dayPanel.setTranslationY(-dayPanel.getHeight() - dp(Ui.S2));
                 dayPanel.animate().translationY(0f).setDuration(240L).start();
             }
         });
@@ -364,19 +487,23 @@ public class StatsActivity extends Activity {
 
     /** Убрать панель. */
     void hideDayPanel() {
-        if (dayPanel == null || dayPanel.getVisibility() != android.view.View.VISIBLE) return;
-        dayScrim.setVisibility(android.view.View.GONE);
-        dayPanel.animate().translationY(-dayPanel.getHeight() - dp(10)).setDuration(200L)
+        if (dayPanel == null || dayPanel.getVisibility() != View.VISIBLE) return;
+        if (mainRoot != null) {
+            mainRoot.setVisibility(View.VISIBLE);
+            mainRoot.setImportantForAccessibility(View.IMPORTANT_FOR_ACCESSIBILITY_AUTO);
+        }
+        dayScrim.setVisibility(View.GONE);
+        dayPanel.animate().translationY(-dayPanel.getHeight() - dp(Ui.S2)).setDuration(200L)
                 .withEndAction(new Runnable() {
                     @Override public void run() {
-                        dayPanel.setVisibility(android.view.View.GONE);
+                        dayPanel.setVisibility(View.GONE);
                     }
                 }).start();
     }
 
     @Override
     public void onBackPressed() {
-        if (dayPanel != null && dayPanel.getVisibility() == android.view.View.VISIBLE) {
+        if (dayPanel != null && dayPanel.getVisibility() == View.VISIBLE) {
             hideDayPanel();
             return;
         }
@@ -395,28 +522,15 @@ public class StatsActivity extends Activity {
         head.setGravity(Gravity.CENTER_VERTICAL);
         LinearLayout.LayoutParams hp = new LinearLayout.LayoutParams(
                 ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT);
-        hp.topMargin = dp(8);
+        hp.topMargin = dp(Ui.S2);
         box.addView(head, hp);
 
         final TextView title = new TextView(this);
         title.setTextColor(Theme.TEXT);
-        title.setTextSize(14);
+        title.setTextSize(Ui.T_BODY);
         title.setTypeface(Ui.medium());
         head.addView(title, new LinearLayout.LayoutParams(0,
                 ViewGroup.LayoutParams.WRAP_CONTENT, 1f));
-
-        final TextView prev = new TextView(this);
-        prev.setText("‹");
-        final TextView next = new TextView(this);
-        next.setText("›");
-        for (TextView arrow : new TextView[]{prev, next}) {
-            arrow.setTextColor(Theme.ACCENT_SOFT);
-            arrow.setTextSize(22);
-            arrow.setGravity(Gravity.CENTER);
-            arrow.setPadding(dp(12), 0, dp(12), 0);
-        }
-        head.addView(prev);
-        head.addView(next);
 
         final MonthCalendarView view = new MonthCalendarView(this);
         view.setOnDayTap(new MonthCalendarView.OnDayTap() {
@@ -425,18 +539,11 @@ public class StatsActivity extends Activity {
                 showDayPanel(y, m, d);
             }
         });
-        LinearLayout.LayoutParams vp = new LinearLayout.LayoutParams(
-                ViewGroup.LayoutParams.MATCH_PARENT, dp(250));
-        vp.topMargin = dp(6);
-        box.addView(view, vp);
 
         final TextView summary = new TextView(this);
-        summary.setTextColor(Theme.FAINT);
-        summary.setTextSize(10);
-        LinearLayout.LayoutParams sp = new LinearLayout.LayoutParams(
-                ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT);
-        sp.topMargin = dp(6);
-        box.addView(summary, sp);
+        summary.setTextColor(Theme.MUTED);
+        summary.setTextSize(Ui.T_CAPTION);
+        summary.setLineSpacing(dp(2), 1f);
 
         final String[] months = {"январь", "февраль", "март", "апрель", "май", "июнь",
                 "июль", "август", "сентябрь", "октябрь", "ноябрь", "декабрь"};
@@ -446,6 +553,47 @@ public class StatsActivity extends Activity {
         final int thisMonth = now.get(java.util.Calendar.MONTH);
 
         final Runnable[] show = new Runnable[1];
+        final View[] nextBtn = new View[1];
+
+        View prevChev = Ui.chevron(this, Theme.ACCENT_SOFT);
+        prevChev.setRotation(180f);
+        View prevBtn = Ui.iconButton(this, prevChev, 20, "Предыдущий месяц",
+                new View.OnClickListener() {
+            @Override public void onClick(View v) {
+                int y = view.year(), m = view.month() - 1;
+                if (m < 0) { m = 11; y--; }
+                view.setMonth(y, m, new int[31], game.goal);
+                if (show[0] != null) show[0].run();
+            }
+        });
+
+        View nextChev = Ui.chevron(this, Theme.ACCENT_SOFT);
+        View nextButton = Ui.iconButton(this, nextChev, 20, "Следующий месяц",
+                new View.OnClickListener() {
+            @Override public void onClick(View v) {
+                int y = view.year(), m = view.month() + 1;
+                if (m > 11) { m = 0; y++; }
+                if (y > thisYear || (y == thisYear && m > thisMonth)) return;
+                view.setMonth(y, m, new int[31], game.goal);
+                if (show[0] != null) show[0].run();
+            }
+        });
+        nextBtn[0] = nextButton;
+        LinearLayout.LayoutParams prevLp = new LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT);
+        prevLp.rightMargin = dp(Ui.S2);
+        head.addView(prevBtn, prevLp);
+        head.addView(nextButton);
+
+        LinearLayout.LayoutParams vp = new LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT);
+        vp.topMargin = dp(Ui.S2);
+        box.addView(view, vp);
+        LinearLayout.LayoutParams sp = new LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT);
+        sp.topMargin = dp(Ui.S2);
+        box.addView(summary, sp);
+
         show[0] = new Runnable() {
             @Override public void run() {
                 int y = view.year();
@@ -462,41 +610,33 @@ public class StatsActivity extends Activity {
                 view.setMonth(y, m, steps, game.goal);
                 title.setText(months[m] + " " + y);
                 summary.setText(fmt(sum) + " шагов за месяц · дней с прогулкой: " + active);
+                // MonthCalendarView сам обновляет доступное описание месяца
                 // будущие месяцы листать некуда
-                next.setTextColor((y == thisYear && m >= thisMonth) ? Theme.FAINT : Theme.ACCENT_SOFT);
+                boolean future = y > thisYear || (y == thisYear && m >= thisMonth);
+                if (nextBtn[0] != null) {
+                    nextBtn[0].setEnabled(!future);
+                    nextBtn[0].setAlpha(future ? 0.35f : 1f);
+                    nextBtn[0].setContentDescription(future
+                            ? "Следующий месяц недоступен" : "Следующий месяц");
+                }
             }
         };
-        prev.setOnClickListener(new View.OnClickListener() {
-            @Override public void onClick(View v) {
-                int y = view.year(), m = view.month() - 1;
-                if (m < 0) { m = 11; y--; }
-                view.setMonth(y, m, new int[31], game.goal);
-                show[0].run();
-            }
-        });
-        next.setOnClickListener(new View.OnClickListener() {
-            @Override public void onClick(View v) {
-                int y = view.year(), m = view.month() + 1;
-                if (m > 11) { m = 0; y++; }
-                if (y > thisYear || (y == thisYear && m > thisMonth)) return;
-                view.setMonth(y, m, new int[31], game.goal);
-                show[0].run();
-            }
-        });
 
         show[0].run();
         return box;
     }
-    /** Секция капсом, как в остальных экранах. */
+
+    /** Заголовок секции: обычный регистр, без разрядки (D-12). */
     private TextView section(String text) {
         TextView t = new TextView(this);
         t.setText(text);
-        t.setTextColor(Theme.FAINT);
-        t.setTextSize(Ui.T_CAPS);
-        t.setLetterSpacing(0.10f);
+        t.setTextColor(Theme.MUTED);
+        t.setTextSize(Ui.T_CAPTION);
+        t.setTypeface(Ui.medium());
         LinearLayout.LayoutParams p = new LinearLayout.LayoutParams(
                 ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT);
-        p.topMargin = dp(18);
+        p.topMargin = dp(Ui.S3);
+        p.bottomMargin = dp(Ui.S2);
         t.setLayoutParams(p);
         return t;
     }
@@ -506,20 +646,31 @@ public class StatsActivity extends Activity {
         return card(items, items.length);
     }
 
-    /** Карточка, где размер цифры зависит от числа ячеек: четыре — мельче. */
+    /** Карточка, где размер цифры зависит от числа ячеек: четыре — чуть мельче. */
     private View card(String[][] items, int cells) {
+        final boolean bigFont = isBigFont();
         LinearLayout box = new LinearLayout(this);
-        box.setOrientation(LinearLayout.HORIZONTAL);
-        box.setPadding(dp(14), dp(14), dp(14), dp(12));
+        box.setOrientation(bigFont ? LinearLayout.VERTICAL : LinearLayout.HORIZONTAL);
+        box.setPadding(dp(Ui.S3), dp(Ui.S3), dp(Ui.S3), dp(Ui.S3));
         GradientDrawable bg = new GradientDrawable();
         bg.setColor(Theme.CARD);
-        bg.setCornerRadius(dp(16));
+        bg.setCornerRadius(dp(Ui.R_MEDIUM));
         bg.setStroke(dp(1), Theme.CARD_STROKE);
         box.setBackground(bg);
         LinearLayout.LayoutParams bp = new LinearLayout.LayoutParams(
                 ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT);
-        bp.topMargin = dp(8);
+        bp.bottomMargin = dp(Ui.S2);
         box.setLayoutParams(bp);
+
+        // чем больше ячеек в ряду, тем мельче цифра: пять — самые узкие
+        float valueSize = cells >= 4 ? 16f : 18f;
+        if (bigFont) {
+            // 200%: вместо тесных колонок — вертикальный список «значение — подпись»
+            for (int i = 0; i < items.length; i++) {
+                valueRow(box, items[i][0], items[i][1], valueSize, i == 0 ? 0 : Ui.S2);
+            }
+            return box;
+        }
 
         for (String[] it : items) {
             LinearLayout cell = new LinearLayout(this);
@@ -528,22 +679,20 @@ public class StatsActivity extends Activity {
             TextView value = new TextView(this);
             value.setText(it[0]);
             value.setTextColor(Theme.TEXT);
-            // чем больше ячеек в ряду, тем мельче цифра: пять — самые узкие
-            float valueSize = cells >= 5 ? 12.5f : cells >= 4 ? 14f : 17f;
             value.setTextSize(valueSize);
-            // «40 000» и «100 000» не должны вылезать из своей ячейки
+            // «40 000» и «100 000» не должны вылезать из своей ячейки, но и не мельче 14 sp
             value.setSingleLine(true);
-            value.setAutoSizeTextTypeUniformWithConfiguration(8, (int) valueSize, 1,
+            value.setAutoSizeTextTypeUniformWithConfiguration(14, (int) valueSize, 1,
                     TypedValue.COMPLEX_UNIT_SP);
-            value.setTypeface(Typeface.create("sans-serif-light", Typeface.NORMAL));
+            value.setTypeface(Ui.medium());
             value.setGravity(Gravity.CENTER);
             cell.addView(value);
             TextView label = new TextView(this);
             label.setText(it[1]);
-            label.setTextColor(Theme.FAINT);
-            label.setTextSize(cells >= 5 ? 8f : cells >= 4 ? 8.5f : 9.5f);
+            label.setTextColor(Theme.MUTED);
+            label.setTextSize(Ui.T_CAPTION);
             label.setGravity(Gravity.CENTER);
-            label.setPadding(0, dp(3), 0, 0);
+            label.setPadding(0, dp(Ui.S1), 0, 0);
             cell.addView(label);
             box.addView(cell, new LinearLayout.LayoutParams(0,
                     ViewGroup.LayoutParams.WRAP_CONTENT, 1f));
@@ -560,50 +709,58 @@ public class StatsActivity extends Activity {
                            boolean caloriesOn) {
         LinearLayout box = new LinearLayout(this);
         box.setOrientation(LinearLayout.VERTICAL);
-        box.setPadding(dp(16), dp(18), dp(16), dp(16));
+        box.setPadding(dp(Ui.SCREEN_PAD), dp(Ui.SCREEN_PAD), dp(Ui.SCREEN_PAD), dp(Ui.S3));
         GradientDrawable bg = new GradientDrawable();
         bg.setColor(Theme.CARD);
-        bg.setCornerRadius(dp(20));
+        bg.setCornerRadius(dp(Ui.R_LARGE));
         bg.setStroke(dp(1), Theme.CARD_STROKE);
         box.setBackground(bg);
         LinearLayout.LayoutParams bp = new LinearLayout.LayoutParams(
                 ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT);
-        bp.topMargin = dp(10);
+        bp.topMargin = dp(Ui.S2);
         box.setLayoutParams(bp);
 
         TextView big = new TextView(this);
         big.setText(fmt(steps));
         big.setTextColor(Theme.TEXT);
         big.setTextSize(29f);
-        big.setTypeface(Typeface.create("sans-serif-light", Typeface.NORMAL));
+        big.setTypeface(Ui.medium());
         big.setGravity(Gravity.CENTER);
         big.setSingleLine(true);
-        big.setAutoSizeTextTypeUniformWithConfiguration(20, 29, 1, TypedValue.COMPLEX_UNIT_SP);
+        big.setAutoSizeTextTypeUniformWithConfiguration(22, 29, 1,
+                TypedValue.COMPLEX_UNIT_SP);
         box.addView(big);
 
         TextView bigCaption = new TextView(this);
         bigCaption.setText("шагов сегодня");
-        bigCaption.setTextColor(Theme.FAINT);
-        bigCaption.setTextSize(10.5f);
+        bigCaption.setTextColor(Theme.MUTED);
+        bigCaption.setTextSize(Ui.T_CAPTION);
         bigCaption.setGravity(Gravity.CENTER);
         box.addView(bigCaption);
 
         String[][] items;
         if (caloriesOn) {
             items = new String[][]{
-                    {kmText + " км", "расстояние"},
-                    {Ui.duration(minutes), "в движении"},
+                    {kmText + " км", "дистанция"},
+                    {Ui.duration(minutes), "в пути"},
                     {speedText, "скорость"},
                     {fmt(Steps.calories(this, steps)), "ккал"}
             };
         } else {
             items = new String[][]{
-                    {kmText + " км", "расстояние"},
-                    {Ui.duration(minutes), "в движении"},
+                    {kmText + " км", "дистанция"},
+                    {Ui.duration(minutes), "в пути"},
                     {speedText, "скорость"}
             };
         }
-        box.addView(cellsRow(items, 15f, 9.5f, 16, 1));
+        if (isBigFont()) {
+            // 200%: каждая пара «значение — подпись» отдельной строкой, без колонок
+            for (int i = 0; i < items.length; i++) {
+                valueRow(box, items[i][0], items[i][1], 16f, i == 0 ? 16 : Ui.S2);
+            }
+        } else {
+            box.addView(cellsRow(items, 16f, Ui.T_CAPTION, 16, 1));
+        }
         return box;
     }
 
@@ -632,18 +789,18 @@ public class StatsActivity extends Activity {
             value.setTextColor(Theme.TEXT);
             value.setTextSize(valueSp);
             value.setSingleLine(true);
-            value.setAutoSizeTextTypeUniformWithConfiguration(11, (int) valueSp, 1,
+            value.setAutoSizeTextTypeUniformWithConfiguration(14, (int) valueSp, 1,
                     TypedValue.COMPLEX_UNIT_SP);
-            value.setTypeface(Typeface.create("sans-serif-light", Typeface.NORMAL));
+            value.setTypeface(Ui.medium());
             value.setGravity(Gravity.CENTER);
             cell.addView(value);
 
             TextView label = new TextView(this);
             label.setText(it[1]);
-            label.setTextColor(Theme.FAINT);
+            label.setTextColor(Theme.MUTED);
             label.setTextSize(labelSp);
             label.setGravity(Gravity.CENTER);
-            label.setPadding(0, dp(3), 0, 0);
+            label.setPadding(0, dp(Ui.S1), 0, 0);
             cell.addView(label);
 
             row.addView(cell, new LinearLayout.LayoutParams(0,
@@ -656,15 +813,15 @@ public class StatsActivity extends Activity {
     private View weekCard(int sum, int goal, int percent) {
         LinearLayout box = new LinearLayout(this);
         box.setOrientation(LinearLayout.VERTICAL);
-        box.setPadding(dp(14), dp(14), dp(14), dp(14));
+        box.setPadding(dp(Ui.S3), dp(Ui.S3), dp(Ui.S3), dp(Ui.S3));
         GradientDrawable bg = new GradientDrawable();
         bg.setColor(Theme.CARD);
-        bg.setCornerRadius(dp(16));
+        bg.setCornerRadius(dp(Ui.R_MEDIUM));
         bg.setStroke(dp(1), Theme.CARD_STROKE);
         box.setBackground(bg);
         LinearLayout.LayoutParams bp = new LinearLayout.LayoutParams(
                 ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT);
-        bp.topMargin = dp(8);
+        bp.bottomMargin = dp(Ui.S2);
         box.setLayoutParams(bp);
 
         LinearLayout row = new LinearLayout(this);
@@ -674,14 +831,14 @@ public class StatsActivity extends Activity {
         TextView left = new TextView(this);
         left.setText(Ui.num(sum) + " шагов из " + fmt(goal));
         left.setTextColor(Theme.TEXT);
-        left.setTextSize(13);
+        left.setTextSize(Ui.T_BODY);
         row.addView(left, new LinearLayout.LayoutParams(0,
                 ViewGroup.LayoutParams.WRAP_CONTENT, 1f));
 
         TextView right = new TextView(this);
         right.setText(percent + "%");
-        right.setTextColor(percent >= 100 ? Theme.GOLD : Theme.ACCENT_SOFT);
-        right.setTextSize(13);
+        right.setTextColor(percent >= 100 ? Theme.SUCCESS : Theme.ACCENT_SOFT);
+        right.setTextSize(Ui.T_BODY);
         right.setTypeface(Ui.medium());
         row.addView(right);
         box.addView(row);
@@ -694,7 +851,7 @@ public class StatsActivity extends Activity {
         final Paint trackPaint = new Paint(Paint.ANTI_ALIAS_FLAG);
         trackPaint.setColor(Theme.SURFACE_HI);
         final Paint fillPaint = new Paint(Paint.ANTI_ALIAS_FLAG);
-        fillPaint.setColor(percent >= 100 ? Theme.GOLD : Theme.ACCENT);
+        fillPaint.setColor(percent >= 100 ? Theme.SUCCESS : Theme.ACCENT);
         View strip = new View(this) {
             final RectF rect = new RectF();
             @Override protected void onDraw(Canvas c) {
@@ -711,12 +868,12 @@ public class StatsActivity extends Activity {
         };
         LinearLayout.LayoutParams slp = new LinearLayout.LayoutParams(
                 ViewGroup.LayoutParams.MATCH_PARENT, dp(10));
-        slp.topMargin = dp(12);
+        slp.topMargin = dp(Ui.S3);
         box.addView(strip, slp);
         return box;
     }
 
     private String fmt(int n) {
-        return String.format(Locale.US, "%,d", n).replace(',', ' ');
+        return Ui.num(n);
     }
 }

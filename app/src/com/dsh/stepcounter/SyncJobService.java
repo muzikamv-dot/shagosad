@@ -25,6 +25,11 @@ public class SyncJobService extends JobService {
 
     @Override
     public boolean onStartJob(JobParameters params) {
+        if (!ConsentActivity.agreed(this)) {
+            cancel(this);
+            jobFinished(params, false);
+            return false;
+        }
         final JobParameters p = params;
         new Thread(new Runnable() {
             @Override public void run() {
@@ -50,6 +55,7 @@ public class SyncJobService extends JobService {
 
     /** Поставить задание в очередь. Вызывается при каждом запуске приложения и после загрузки. */
     static void schedule(Context ctx) {
+        if (ctx == null || !ConsentActivity.agreed(ctx)) return;
         try {
             JobScheduler js = (JobScheduler) ctx.getSystemService(Context.JOB_SCHEDULER_SERVICE);
             if (js == null) return;
@@ -63,5 +69,13 @@ public class SyncJobService extends JobService {
             js.schedule(job);
         } catch (Exception ignored) {
         }
+    }
+
+    /** Убрать периодическую задачу из JobScheduler (отзыв согласия). */
+    static void cancel(Context ctx) {
+        try {
+            JobScheduler js = (JobScheduler) ctx.getSystemService(Context.JOB_SCHEDULER_SERVICE);
+            if (js != null) js.cancel(JOB_ID);
+        } catch (Exception ignored) { }
     }
 }

@@ -18,11 +18,11 @@ public class ServiceRestartReceiver extends BroadcastReceiver {
     @Override
     public void onReceive(Context context, Intent intent) {
         Context app = context.getApplicationContext();
-        AlarmScheduler.scheduleServiceWatchdog(app);
-
         if (!ConsentActivity.agreed(app)) return;
         if (!Steps.serviceEnabled(app)) return;
         if (!SensorSync.hasActivityPermission(app)) return;
+        // Продолжаем сторож, только пока согласие и служба включены.
+        AlarmScheduler.scheduleServiceWatchdog(app);
         if (Steps.isServiceRunning) return;
 
         try {

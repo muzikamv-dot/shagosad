@@ -3,9 +3,9 @@ package com.dsh.stepcounter;
 import android.app.Activity;
 import android.app.AlertDialog;
 import android.content.DialogInterface;
+import android.content.Intent;
 import android.graphics.Bitmap;
 import android.graphics.Color;
-import android.graphics.Typeface;
 import android.graphics.drawable.GradientDrawable;
 import android.os.Bundle;
 import android.os.Handler;
@@ -15,11 +15,13 @@ import android.view.Gravity;
 import android.view.View;
 import android.view.ViewGroup;
 import android.view.WindowInsets;
+import android.widget.Button;
 import android.widget.ImageView;
 import android.widget.LinearLayout;
 import android.widget.TextView;
 import android.widget.Toast;
 
+import java.util.ArrayList;
 import java.util.List;
 import java.util.Locale;
 
@@ -52,61 +54,82 @@ public class CollectionActivity extends Activity {
     }
 
     private View build() {
-        final int pad = dp(16);
+        final int pad = dp(Ui.SCREEN_PAD);
 
         LinearLayout root = new LinearLayout(this);
         root.setOrientation(LinearLayout.VERTICAL);
-        root.setBackground(new GradientDrawable(GradientDrawable.Orientation.TL_BR,
-                new int[]{Theme.BG_TOP, Theme.BG_BOTTOM}));
+        root.setBackgroundColor(Theme.BG_TOP);
         root.setOnApplyWindowInsetsListener(new View.OnApplyWindowInsetsListener() {
             @Override public WindowInsets onApplyWindowInsets(View v, WindowInsets in) {
-                v.setPadding(0, in.getSystemWindowInsetTop(), 0, in.getSystemWindowInsetBottom());
+                v.setPadding(0, in.getSystemWindowInsetTop(), 0,
+                        in.getSystemWindowInsetBottom() + dp(Ui.S2));
                 return in;
             }
         });
 
+        // D-37: при системном шрифте 200% заголовок «Коллекция» идёт отдельной
+        // строкой на всю ширину, а кнопки — под ним в ряд. Иначе кнопки занимают
+        // почти всю ширину и заголовок сжимается в колонку в две буквы.
+        final boolean bigFont = getResources().getConfiguration().fontScale >= 1.5f;
+
         // шапка
         LinearLayout head = new LinearLayout(this);
-        head.setOrientation(LinearLayout.HORIZONTAL);
-        head.setGravity(Gravity.CENTER_VERTICAL);
-        head.setPadding(pad, dp(12), pad, dp(6));
+        head.setOrientation(bigFont ? LinearLayout.VERTICAL : LinearLayout.HORIZONTAL);
+        head.setGravity(bigFont ? Gravity.START : Gravity.CENTER_VERTICAL);
+        head.setPadding(pad, dp(Ui.S2), pad, dp(Ui.S2));
 
         TextView title = new TextView(this);
-        title.setText("КОЛЛЕКЦИЯ");
+        title.setText("Коллекция");
         title.setTextColor(Theme.ACCENT_SOFT);
         title.setTextSize(Ui.T_TITLE);
-        title.setLetterSpacing(0.10f);
-        title.setTypeface(Typeface.create("sans-serif-medium", Typeface.NORMAL));
-        head.addView(title, new LinearLayout.LayoutParams(0,
-                ViewGroup.LayoutParams.WRAP_CONTENT, 1f));
+        Ui.capTitle(title);
+        title.setTypeface(Ui.medium());
+        if (bigFont) {
+            head.addView(title, new LinearLayout.LayoutParams(
+                    ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT));
+        } else {
+            head.addView(title, new LinearLayout.LayoutParams(0,
+                    ViewGroup.LayoutParams.WRAP_CONTENT, 1f));
+        }
 
-        TextView cards = new TextView(this);
-        cards.setText("открытки ›");
-        cards.setTextColor(Theme.MUTED);
-        cards.setTextSize(12);
-        cards.setPadding(dp(8), dp(6), dp(8), dp(6));
+        // при крупном шрифте кнопки — отдельной строкой под заголовком
+        LinearLayout actions = null;
+        if (bigFont) {
+            actions = new LinearLayout(this);
+            actions.setOrientation(LinearLayout.HORIZONTAL);
+            actions.setGravity(Gravity.CENTER_VERTICAL);
+            LinearLayout.LayoutParams alp = new LinearLayout.LayoutParams(
+                    ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT);
+            alp.topMargin = dp(Ui.S1);
+            head.addView(actions, alp);
+        }
+
+        // D-19/D-35: вместо текстового глифа-стрелки — текстовая кнопка с ролью кнопки
+        Button cards = headerButton("Открытки", "Сохранённые открытки", Theme.ACCENT_SOFT);
         cards.setOnClickListener(new View.OnClickListener() {
             @Override public void onClick(View v) {
                 startActivity(new android.content.Intent(CollectionActivity.this, GalleryActivity.class));
             }
         });
-        head.addView(cards);
+        LinearLayout.LayoutParams clp = new LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT);
+        if (!bigFont) clp.leftMargin = dp(Ui.GAP);
+        if (actions != null) actions.addView(cards, clp); else head.addView(cards, clp);
 
-        TextView close = new TextView(this);
-        close.setText("закрыть");
-        close.setTextColor(Theme.MUTED);
-        close.setTextSize(12);
-        close.setPadding(dp(8), dp(6), 0, dp(6));
+        Button close = headerButton("Закрыть", "Закрыть коллекцию", Theme.MUTED);
         close.setOnClickListener(new View.OnClickListener() {
             @Override public void onClick(View v) { finish(); }
         });
-        head.addView(close);
+        LinearLayout.LayoutParams xlp = new LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT);
+        xlp.leftMargin = dp(Ui.GAP);
+        if (actions != null) actions.addView(close, xlp); else head.addView(close, xlp);
         root.addView(head);
 
         countView = new TextView(this);
-        countView.setTextColor(Theme.FAINT);
-        countView.setTextSize(11);
-        countView.setPadding(pad, 0, pad, dp(10));
+        countView.setTextColor(Theme.MUTED);
+        countView.setTextSize(Ui.T_CAPTION);
+        countView.setPadding(pad, 0, pad, dp(Ui.S2));
         root.addView(countView);
 
         // фильтров больше нет: коллекция разложена по сезонам
@@ -122,106 +145,135 @@ public class CollectionActivity extends Activity {
         root.addView(page, new LinearLayout.LayoutParams(
                 ViewGroup.LayoutParams.MATCH_PARENT, 0, 1f));
 
-        // Уникальные цветы из ивентов: пока пустые места, они заполнятся,
+        // Уникальные цветы из событий: пока пустые места, они заполнятся,
         // когда в игре появятся праздничные семечки.
         LinearLayout events = new LinearLayout(this);
         events.setOrientation(LinearLayout.VERTICAL);
-        events.setPadding(pad, dp(12), pad, dp(2));
+        events.setPadding(pad, dp(Ui.S3), pad, 0);
 
         TextView evTitle = new TextView(this);
-        evTitle.setText("ИЗ ИВЕНТОВ");
-        evTitle.setTextColor(Theme.FAINT);
-        evTitle.setTextSize(10);
-        evTitle.setLetterSpacing(0.10f);
+        evTitle.setText("Из событий");
+        evTitle.setTextColor(Theme.MUTED);
+        evTitle.setTextSize(Ui.T_CAPTION);
+        evTitle.setTypeface(Ui.medium());
         events.addView(evTitle);
 
         LinearLayout slots = new LinearLayout(this);
         slots.setOrientation(LinearLayout.HORIZONTAL);
         LinearLayout.LayoutParams slp = new LinearLayout.LayoutParams(
                 ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT);
-        slp.topMargin = dp(5);
-        for (int i = 0; i < 4; i++) {
-            // первый слот — праздничный цветок, если открытка уже получена
-            // ёлка: отдельный слот, если собрана новогодняя открытка
-            if (i == 1 && game.nyCard) {
-                ImageView nySlot = new ImageView(this);
-                nySlot.setImageBitmap(Postcard.renderTreeThumb(this, game.nyPlaced));
-                GradientDrawable nyBg = new GradientDrawable();
-                nyBg.setColor(0xFF16233F);
-                nyBg.setCornerRadius(dp(16));
-                nyBg.setStroke(dp(1), 0xFF5C88C8);
-                nySlot.setBackground(nyBg);
-                nySlot.setPadding(dp(6), dp(6), dp(6), dp(6));
-                nySlot.setOnClickListener(new View.OnClickListener() {
-                    @Override public void onClick(View v) { openNewYearCard(); }
-                });
-                LinearLayout.LayoutParams nlp = new LinearLayout.LayoutParams(0, dp(104), 1f);
-                nlp.rightMargin = dp(8);
-                slots.addView(nySlot, nlp);
-                continue;
-            }
-            if (i == 0 && game.eventCard) {
-                ImageView got = new ImageView(this);
-                int rid = getResources().getIdentifier("event_stage_20", "drawable", getPackageName());
-                if (rid != 0) got.setImageResource(rid);
-                got.setScaleType(ImageView.ScaleType.FIT_CENTER);
-                GradientDrawable gold = new GradientDrawable();
-                gold.setColor(Theme.SURFACE_HI);
-                gold.setCornerRadius(dp(16));
-                gold.setStroke(dp(1), Theme.GOLD);
-                got.setBackground(gold);
-                got.setOnClickListener(new View.OnClickListener() {
-                    @Override public void onClick(View v) { openEventCard(); }
-                });
-                got.setPadding(dp(6), dp(6), dp(6), dp(6));
-                slots.addView(got, new LinearLayout.LayoutParams(0, dp(104), 1f));
+        slp.topMargin = dp(Ui.S2);
+        // Открытки встают в ближайшее к левому краю окно, в порядке самих событий,
+        // а не в свой заранее закреплённый номер: пустых окон слева не остаётся.
+        // Сначала праздник лета, потом Новый год.
+        ArrayList<View> evGot = new ArrayList<View>();
+
+        if (game.eventCard) {
+            ImageView got = new ImageView(this);
+            int rid = getResources().getIdentifier("event_stage_20", "drawable", getPackageName());
+            if (rid != 0) got.setImageResource(rid);
+            got.setScaleType(ImageView.ScaleType.FIT_CENTER);
+            GradientDrawable gold = new GradientDrawable();
+            gold.setColor(Theme.SURFACE_HI);
+            gold.setCornerRadius(dp(Ui.R_MEDIUM));
+            gold.setStroke(dp(1), Theme.GOLD);
+            got.setBackground(gold);
+            got.setPadding(dp(Ui.S2), dp(Ui.S2), dp(Ui.S2), dp(Ui.S2));
+            got.setFocusable(true);
+            got.setContentDescription("Открытка: цветок праздничного события");
+            got.setOnClickListener(new View.OnClickListener() {
+                @Override public void onClick(View v) { openEventCard(); }
+            });
+            evGot.add(got);
+        }
+
+        if (game.nyCard) {
+            ImageView nySlot = new ImageView(this);
+            nySlot.setImageBitmap(Postcard.renderTreeThumb(this, game.nyPlaced));
+            GradientDrawable nyBg = new GradientDrawable();
+            // D-08: слот новогодней открытки — из темы, а не тёмно-синий поверх светлой
+            nyBg.setColor(Theme.SURFACE_HI);
+            nyBg.setCornerRadius(dp(Ui.R_MEDIUM));
+            nyBg.setStroke(dp(1), Theme.GOLD);
+            nySlot.setBackground(nyBg);
+            nySlot.setPadding(dp(Ui.S2), dp(Ui.S2), dp(Ui.S2), dp(Ui.S2));
+            nySlot.setFocusable(true);
+            nySlot.setContentDescription("Новогодняя открытка");
+            nySlot.setOnClickListener(new View.OnClickListener() {
+                @Override public void onClick(View v) { openNewYearCard(); }
+            });
+            evGot.add(nySlot);
+        }
+
+        if (game.tankCard) {
+            ImageView tankSlot = new ImageView(this);
+            int tankRid = getResources().getIdentifier("tank_postcard", "drawable", getPackageName());
+            if (tankRid != 0) tankSlot.setImageResource(tankRid);
+            tankSlot.setScaleType(ImageView.ScaleType.CENTER_CROP);
+            GradientDrawable tankBg = new GradientDrawable();
+            tankBg.setColor(Theme.SURFACE_HI);
+            tankBg.setCornerRadius(dp(Ui.R_MEDIUM));
+            tankBg.setStroke(dp(1), Theme.GOLD);
+            tankSlot.setBackground(tankBg);
+            tankSlot.setPadding(dp(Ui.S2), dp(Ui.S2), dp(Ui.S2), dp(Ui.S2));
+            tankSlot.setFocusable(true);
+            tankSlot.setContentDescription("Открытка к 23 февраля");
+            tankSlot.setOnClickListener(new View.OnClickListener() {
+                @Override public void onClick(View v) { TankEvent.showPostcardDialog(CollectionActivity.this); }
+            });
+            evGot.add(tankSlot);
+        }
+
+        // Пять колонок — та же сетка, что у «Необычных» ниже: карточки
+        // в соседних секциях одинаковой ширины и не «прыгают» при прокрутке.
+        int evCount = Math.max(5, evGot.size());
+        for (int i = 0; i < evCount; i++) {
+            LinearLayout.LayoutParams ilp = new LinearLayout.LayoutParams(0, dp(104), 1f);
+            if (i > 0) ilp.leftMargin = dp(Ui.GAP);
+
+            if (i < evGot.size()) {
+                slots.addView(evGot.get(i), ilp);
                 continue;
             }
 
-            TextView slot = new TextView(this);
-            slot.setText("✿");
-            slot.setTextSize(20);
-            slot.setTextColor(Theme.STROKE);
-            slot.setGravity(Gravity.CENTER);
-            slot.setIncludeFontPadding(false);
+            // D-19: пустое место — спокойная рамка без декоративного глифа
+            View slot = new View(this);
             GradientDrawable empty = new GradientDrawable();
-            empty.setColor(0x00000000);
-            empty.setCornerRadius(dp(16));
+            empty.setColor(Theme.SURFACE);
+            empty.setCornerRadius(dp(Ui.R_MEDIUM));
             empty.setStroke(dp(1), Theme.CARD_STROKE);
             slot.setBackground(empty);
-            LinearLayout.LayoutParams ilp = new LinearLayout.LayoutParams(0, dp(104), 1f);
-            if (i > 0) ilp.leftMargin = dp(10);
             slots.addView(slot, ilp);
         }
         events.addView(slots, slp);
 
         TextView evHint = new TextView(this);
-        evHint.setText("места для цветов из праздничных событий");
-        evHint.setTextColor(Theme.FAINT);
-        evHint.setTextSize(9.5f);
+        evHint.setText("Здесь появятся цветы из праздничных событий.");
+        evHint.setTextColor(Theme.MUTED);
+        evHint.setTextSize(Ui.T_CAPTION);
         LinearLayout.LayoutParams ehp = new LinearLayout.LayoutParams(
                 ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT);
-        ehp.topMargin = dp(7);
+        ehp.topMargin = dp(Ui.S2);
         events.addView(evHint, ehp);
         content.addView(events);
 
         // Необычные цветы: те, что выросли из семечек магазина (волшебная ромашка)
         LinearLayout unusual = new LinearLayout(this);
         unusual.setOrientation(LinearLayout.VERTICAL);
-        unusual.setPadding(pad, dp(10), pad, dp(2));
+        unusual.setPadding(pad, dp(Ui.S3), pad, 0);
 
         TextView unTitle = new TextView(this);
-        unTitle.setText("НЕОБЫЧНЫЕ");
-        unTitle.setTextColor(Theme.FAINT);
-        unTitle.setTextSize(10);
-        unTitle.setLetterSpacing(0.10f);
+        unTitle.setText("Необычные");
+        unTitle.setTextColor(Theme.MUTED);
+        unTitle.setTextSize(Ui.T_CAPTION);
+        unTitle.setTypeface(Ui.medium());
         unusual.addView(unTitle);
 
         LinearLayout unSlots = new LinearLayout(this);
         unSlots.setOrientation(LinearLayout.HORIZONTAL);
         LinearLayout.LayoutParams uslp = new LinearLayout.LayoutParams(
                 ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT);
-        uslp.topMargin = dp(5);
+        uslp.topMargin = dp(Ui.S2);
 
         // Необычные цветы: по рамке на каждый редкий вид из магазина.
         // Пока ничего не собрано — одна строка вместо пустых рамок.
@@ -235,76 +287,52 @@ public class CollectionActivity extends Activity {
             view.setScaleType(ImageView.ScaleType.FIT_CENTER);
             GradientDrawable gold = new GradientDrawable();
             gold.setColor(Theme.SURFACE_HI);
-            gold.setCornerRadius(dp(16));
+            gold.setCornerRadius(dp(Ui.R_MEDIUM));
             gold.setStroke(dp(1), Theme.GOLD);
             view.setBackground(gold);
-            view.setPadding(dp(6), dp(6), dp(6), dp(6));
+            view.setPadding(dp(Ui.S2), dp(Ui.S2), dp(Ui.S2), dp(Ui.S2));
+            view.setFocusable(true);
+            view.setContentDescription("Открытка: " + Rare.name(sp));
             view.setOnClickListener(new View.OnClickListener() {
                 @Override public void onClick(View v) { openCard(sp); }
             });
             LinearLayout.LayoutParams gp = new LinearLayout.LayoutParams(0, dp(104), 1f);
-            if (filled > 0) gp.leftMargin = dp(10);
+            if (filled > 0) gp.leftMargin = dp(Ui.GAP);
             unSlots.addView(view, gp);
             filled++;
         }
 
         if (filled > 0) {
             for (int i = filled; i < Math.max(4, Rare.ALL.length); i++) {
-                TextView slot = new TextView(this);
-                slot.setText("✿");
-                slot.setTextSize(20);
-                slot.setTextColor(Theme.STROKE);
-                slot.setGravity(Gravity.CENTER);
-                slot.setIncludeFontPadding(false);
+                // D-19: пустое место — спокойная рамка без декоративного глифа
+                View slot = new View(this);
                 GradientDrawable empty = new GradientDrawable();
-                empty.setColor(0x00000000);
-                empty.setCornerRadius(dp(16));
+                empty.setColor(Theme.SURFACE);
+                empty.setCornerRadius(dp(Ui.R_MEDIUM));
                 empty.setStroke(dp(1), Theme.CARD_STROKE);
                 slot.setBackground(empty);
                 LinearLayout.LayoutParams ilp = new LinearLayout.LayoutParams(0, dp(104), 1f);
-                ilp.leftMargin = dp(10);
+                ilp.leftMargin = dp(Ui.GAP);
                 unSlots.addView(slot, ilp);
             }
             unusual.addView(unSlots, uslp);
 
             TextView unHint = new TextView(this);
-            unHint.setText("редкие цветы: из семечек магазина и из подарков — в саду их не встретить случайно");
+            unHint.setText("Редкие цветы — из семечек магазина и из праздничных подарков; "
+                    + "в саду их не встретить случайно.");
             unHint.setTextColor(Theme.MUTED);
-            unHint.setTextSize(11f);
+            unHint.setTextSize(Ui.T_CAPTION);
             LinearLayout.LayoutParams uhp = new LinearLayout.LayoutParams(
                     ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT);
-            uhp.topMargin = dp(7);
+            uhp.topMargin = dp(Ui.S2);
             unusual.addView(unHint, uhp);
         } else {
-            // пустая полка выглядела сломанной: показываем силуэты будущих мест
-            LinearLayout emptySlots = new LinearLayout(this);
-            emptySlots.setOrientation(LinearLayout.HORIZONTAL);
-            LinearLayout.LayoutParams esp = new LinearLayout.LayoutParams(
-                    ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT);
-            esp.topMargin = dp(6);
-            for (int i = 0; i < 4; i++) {
-                TextView ghost = new TextView(this);
-                ghost.setText("?");
-                ghost.setTextColor(Theme.STROKE);
-                ghost.setTextSize(20);
-                ghost.setGravity(Gravity.CENTER);
-                GradientDrawable gd = new GradientDrawable();
-                gd.setColor(0x22000000);
-                gd.setCornerRadius(dp(16));
-                gd.setStroke(dp(1), Theme.STROKE);
-                ghost.setBackground(gd);
-                LinearLayout.LayoutParams glp = new LinearLayout.LayoutParams(0, dp(104), 1f);
-                if (i > 0) glp.leftMargin = dp(8);
-                emptySlots.addView(ghost, glp);
-            }
-            unusual.addView(emptySlots, esp);
-
-            TextView unEmpty = new TextView(this);
-            unEmpty.setText("здесь появятся редкие цветы — из магазина и из подарков");
-            unEmpty.setTextColor(Theme.MUTED);
-            unEmpty.setTextSize(11f);
-            unEmpty.setPadding(0, dp(7), 0, 0);
-            unusual.addView(unEmpty);
+            // D-32/D-33: вместо пустой полки — объяснение и следующий шаг
+            LinearLayout empty = Ui.emptyState(this, "Редких цветов пока нет",
+                    "Редкие цветы вырастают из семечек магазина, а праздничные — из событий "
+                            + "и подарков. Купи семечко в магазине или загляни в события.");
+            unusual.addView(empty, new LinearLayout.LayoutParams(
+                    ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT));
         }
         content.addView(unusual);
 
@@ -318,7 +346,8 @@ public class CollectionActivity extends Activity {
             @Override public void onSpeciesTap(int species, boolean collected) {
                 if (collected) openCard(species);
                 else Toast.makeText(CollectionActivity.this,
-                        "Этот вид ещё не собран", Toast.LENGTH_SHORT).show();
+                        "Этот цветок ещё не собран. Вырасти его в саду — и он появится здесь.",
+                        Toast.LENGTH_LONG).show();
             }
         });
         content.addView(grid, new LinearLayout.LayoutParams(
@@ -333,25 +362,25 @@ public class CollectionActivity extends Activity {
     private View medalsBlock() {
         LinearLayout box = new LinearLayout(this);
         box.setOrientation(LinearLayout.VERTICAL);
-        box.addView(medalStrip("bronze", "БРОНЗА"));
-        box.addView(medalStrip("silver", "СЕРЕБРО"));
-        box.addView(medalStrip("gold", "ЗОЛОТО"));
+        box.addView(medalStrip("bronze", "Бронза"));
+        box.addView(medalStrip("silver", "Серебро"));
+        box.addView(medalStrip("gold", "Золото"));
 
         TextView hint = new TextView(this);
-        hint.setText("нажми на медаль — вспомнишь, за что она");
-        hint.setTextColor(Theme.FAINT);
-        hint.setTextSize(9.5f);
-        hint.setPadding(dp(16), dp(8), dp(16), dp(2));
+        hint.setText("Нажми на медаль, чтобы вспомнить, за что она.");
+        hint.setTextColor(Theme.MUTED);
+        hint.setTextSize(Ui.T_CAPTION);
+        hint.setPadding(dp(Ui.SCREEN_PAD), dp(Ui.S2), dp(Ui.SCREEN_PAD), 0);
         box.addView(hint);
         return box;
     }
 
     /** Одна лента медалей одного металла. */
     private View medalStrip(String metal, String label) {
-        final int pad = dp(16);
+        final int pad = dp(Ui.SCREEN_PAD);
         LinearLayout box = new LinearLayout(this);
         box.setOrientation(LinearLayout.VERTICAL);
-        box.setPadding(pad, dp(6), pad, dp(1));
+        box.setPadding(pad, dp(Ui.S2), pad, 0);
 
         final java.util.ArrayList<Achievements.Ach> got = new java.util.ArrayList<>();
         int total = 0;
@@ -367,25 +396,25 @@ public class CollectionActivity extends Activity {
 
         TextView title = new TextView(this);
         title.setText(label);
-        title.setTextColor(Theme.FAINT);
-        title.setTextSize(10);
-        title.setLetterSpacing(0.10f);
+        title.setTextColor(Theme.MUTED);
+        title.setTextSize(Ui.T_CAPTION);
+        title.setTypeface(Ui.medium());
         head.addView(title, new LinearLayout.LayoutParams(0,
                 ViewGroup.LayoutParams.WRAP_CONTENT, 1f));
 
         TextView count = new TextView(this);
         count.setText(got.size() + " из " + total);
         count.setTextColor(Theme.MUTED);
-        count.setTextSize(10.5f);
+        count.setTextSize(Ui.T_CAPTION);
         head.addView(count);
         box.addView(head);
 
         if (got.isEmpty()) {
             TextView empty = new TextView(this);
-            empty.setText("пока ни одной такой");
-            empty.setTextColor(Theme.FAINT);
-            empty.setTextSize(9.5f);
-            empty.setPadding(0, dp(8), 0, 0);
+            empty.setText("Пока ни одной такой медали");
+            empty.setTextColor(Theme.MUTED);
+            empty.setTextSize(Ui.T_CAPTION);
+            empty.setPadding(0, dp(Ui.S2), 0, 0);
             box.addView(empty);
             return box;
         }
@@ -403,11 +432,13 @@ public class CollectionActivity extends Activity {
             }
             if (rid != 0) coin.setImageResource(rid);
             coin.setScaleType(ImageView.ScaleType.FIT_CENTER);
+            coin.setFocusable(true);
+            coin.setContentDescription("Медаль «" + a.title + "», получено");
             coin.setOnClickListener(new View.OnClickListener() {
                 @Override public void onClick(View v) { showAchievement(a); }
             });
-            LinearLayout.LayoutParams ilp = new LinearLayout.LayoutParams(dp(42), dp(42));
-            if (i > 0) ilp.leftMargin = dp(8);
+            LinearLayout.LayoutParams ilp = new LinearLayout.LayoutParams(dp(Ui.TOUCH), dp(Ui.TOUCH));
+            if (i > 0) ilp.leftMargin = dp(Ui.GAP);
             row.addView(coin, ilp);
         }
         android.widget.HorizontalScrollView holder = scroll;
@@ -428,7 +459,7 @@ public class CollectionActivity extends Activity {
                     case android.view.MotionEvent.ACTION_MOVE:
                         float dx = Math.abs(e.getX() - down[0]);
                         float dy = Math.abs(e.getY() - down[1]);
-                        boolean sideways = dx > dy * 1.2f && dx > dp(6);
+                        boolean sideways = dx > dy * 1.2f && dx > dp(Ui.S2);
                         if (par != null) par.requestDisallowInterceptTouchEvent(sideways);
                         break;
                     default:
@@ -439,9 +470,10 @@ public class CollectionActivity extends Activity {
             }
         });
         holder.addView(row, new ViewGroup.LayoutParams(
-                ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT));        LinearLayout.LayoutParams slp = new LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT));
+        LinearLayout.LayoutParams slp = new LinearLayout.LayoutParams(
                 ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT);
-        slp.topMargin = dp(5);
+        slp.topMargin = dp(Ui.S2);
         box.addView(holder, slp);
         return box;
     }
@@ -485,7 +517,9 @@ public class CollectionActivity extends Activity {
     private void openCard(int species) {
         final GameState.Card card = findCard(species);
         if (card == null) {
-            Toast.makeText(this, "Открытка не найдена", Toast.LENGTH_SHORT).show();
+            Toast.makeText(this,
+                    "Не удалось найти открытку. Открой цветок ещё раз из коллекции.",
+                    Toast.LENGTH_LONG).show();
             return;
         }
         new Thread(new Runnable() {
@@ -510,51 +544,63 @@ public class CollectionActivity extends Activity {
     /** Новогодняя открытка: рендерим заново из текущего состояния ёлки. */
     private void openNewYearCard() {
         final Bitmap bmp = Postcard.renderTree(this, game.nyPlaced, NewYear.openedCount(game));
-        if (bmp == null) return;
+        if (bmp == null) {
+            Toast.makeText(this,
+                    "Не удалось нарисовать открытку. Попробуй открыть её ещё раз.",
+                    Toast.LENGTH_LONG).show();
+            return;
+        }
+        final int treeYear = NewYear.seasonYear() + 1;
 
         LinearLayout box = new LinearLayout(this);
         box.setOrientation(LinearLayout.VERTICAL);
-        box.setPadding(dp(12), dp(12), dp(12), dp(4));
+        box.setPadding(dp(Ui.S3), dp(Ui.S3), dp(Ui.S3), 0);
 
         ImageView iv = new ImageView(this);
         iv.setImageBitmap(bmp);
         iv.setScaleType(ImageView.ScaleType.FIT_CENTER);
+        iv.setContentDescription("Новогодняя открытка, ёлка-" + treeYear);
         int h = (int) (getResources().getDisplayMetrics().heightPixels * 0.55f);
         box.addView(iv, new LinearLayout.LayoutParams(
                 ViewGroup.LayoutParams.MATCH_PARENT, h));
 
         TextView caption = new TextView(this);
-        caption.setText("Ёлка-" + (NewYear.seasonYear() + 1) + " · новогодний ивент");
+        caption.setText("Ёлка-" + treeYear + " · новогоднее событие");
         caption.setTextColor(Theme.TEXT);
-        caption.setTextSize(13);
+        caption.setTextSize(Ui.T_CAPTION);
         caption.setGravity(Gravity.CENTER);
-        caption.setPadding(0, dp(8), 0, 0);
+        caption.setPadding(0, dp(Ui.S2), 0, 0);
         box.addView(caption);
 
-        new AlertDialog.Builder(this)
-                .setTitle("Ёлка-" + (NewYear.seasonYear() + 1))
+        Ui.dialog(this)
+                .setTitle("Ёлка-" + treeYear)
                 .setView(box)
-                .setPositiveButton("Сохранить в галерею", new DialogInterface.OnClickListener() {
+                .setPositiveButton("В галерею", new DialogInterface.OnClickListener() {
                     @Override public void onClick(DialogInterface d, int w) {
-                        boolean ok = Postcard.saveToGallery(CollectionActivity.this, bmp, ("ШагоСад-Ёлка-" + (NewYear.seasonYear() + 1)));
-                        Toast.makeText(CollectionActivity.this,
-                                ok ? ("Сохранено: Pictures/Сад/ШагоСад-Ёлка-" + (NewYear.seasonYear() + 1) + ".png") : "Не удалось сохранить",
-                                Toast.LENGTH_LONG).show();
+                        Postcard.saveToGalleryWithToast(CollectionActivity.this, bmp,
+                                "ШагоСад-Ёлка-" + treeYear);
                     }
                 })
                 .setNegativeButton("Закрыть", null)
                 .show();
     }
     private void showCard(final GameState.Card card, Bitmap bmp) {
-        if (bmp == null || isFinishing()) return;
+        if (isFinishing()) return;
+        if (bmp == null) {
+            Toast.makeText(this,
+                    "Не удалось нарисовать открытку. Попробуй открыть её ещё раз.",
+                    Toast.LENGTH_LONG).show();
+            return;
+        }
 
         LinearLayout box = new LinearLayout(this);
         box.setOrientation(LinearLayout.VERTICAL);
-        box.setPadding(dp(12), dp(12), dp(12), dp(4));
+        box.setPadding(dp(Ui.S3), dp(Ui.S3), dp(Ui.S3), 0);
 
         ImageView iv = new ImageView(this);
         iv.setImageBitmap(bmp);
         iv.setScaleType(ImageView.ScaleType.FIT_CENTER);
+        iv.setContentDescription("Открытка «" + card.name + "»");
         int h = (int) (getResources().getDisplayMetrics().heightPixels * 0.55f);
         box.addView(iv, new LinearLayout.LayoutParams(
                 ViewGroup.LayoutParams.MATCH_PARENT, h));
@@ -562,24 +608,53 @@ public class CollectionActivity extends Activity {
         TextView caption = new TextView(this);
         caption.setText(card.name);
         caption.setTextColor(Theme.TEXT);
-        caption.setTextSize(14);
+        caption.setTextSize(Ui.T_CAPTION);
         caption.setGravity(Gravity.CENTER);
-        caption.setPadding(0, dp(8), 0, 0);
+        caption.setPadding(0, dp(Ui.S2), 0, 0);
         box.addView(caption);
 
-        new AlertDialog.Builder(this)
+        Ui.dialog(this)
                 .setTitle("Открытка")
                 .setView(box)
-                .setPositiveButton("Сохранить в галерею", new DialogInterface.OnClickListener() {
+                .setPositiveButton("В галерею", new DialogInterface.OnClickListener() {
                     @Override public void onClick(DialogInterface d, int w) {
                         Bitmap full = Postcard.render(CollectionActivity.this, card);
-                        java.io.File f = Postcard.save(CollectionActivity.this, full, card.name);
-                        Toast.makeText(CollectionActivity.this,
-                                f != null ? "Сохранено: Pictures/Сад/" + f.getName() : "Не удалось сохранить",
-                                Toast.LENGTH_LONG).show();
+                        Postcard.saveToGalleryWithToast(CollectionActivity.this, full, card.name);
                     }
                 })
                 .setNegativeButton("Закрыть", null)
                 .show();
+    }
+
+    /** Текстовая кнопка шапки: цель касания 48 dp, роль кнопки и имя для TalkBack. */
+    private Button headerButton(String label, String description, int color) {
+        Button b = new Button(this);
+        b.setText(label);
+        b.setAllCaps(false);
+        b.setTextSize(Ui.T_CAPTION);
+        b.setTypeface(Ui.medium());
+        b.setTextColor(color);
+        b.setMinHeight(dp(Ui.TOUCH));
+        b.setMinimumHeight(dp(Ui.TOUCH));
+        b.setMinWidth(dp(Ui.TOUCH));
+        b.setMinimumWidth(dp(Ui.TOUCH));
+        // при крупном шрифте подписи шире: поля поменьше, чтобы две кнопки
+        // помещались в ряд даже на 320 dp, цель касания остаётся 48 dp
+        int hpad = getResources().getConfiguration().fontScale >= 1.5f ? Ui.S1 : Ui.S2;
+        b.setPadding(dp(hpad), 0, dp(hpad), 0);
+        b.setStateListAnimator(null);
+        TypedValue tv = new TypedValue();
+        if (getTheme().resolveAttribute(android.R.attr.selectableItemBackgroundBorderless, tv, true)) {
+            b.setBackgroundResource(tv.resourceId);
+        } else {
+            b.setBackground(null);
+        }
+        b.setContentDescription(description);
+        return b;
+    }
+
+    @Override protected void onActivityResult(int req, int res, Intent data) {
+        super.onActivityResult(req, res, data);
+        Postcard.onSaveResult(this, req, res, data);
     }
 }

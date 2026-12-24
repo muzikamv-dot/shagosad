@@ -5,6 +5,7 @@ import android.hardware.Sensor;
 import android.hardware.SensorEvent;
 import android.hardware.SensorEventListener;
 import android.hardware.SensorManager;
+import android.os.PowerManager;
 import android.os.SystemClock;
 
 import java.util.ArrayList;
@@ -26,6 +27,8 @@ final class SensorSync {
         int batchSize;
         String diag = "";
         boolean batching;
+        /** Датчик реально отдал показание (счётчик мог быть и нулевым). */
+        boolean gotReading;
     }
 
     private SensorSync() { }
@@ -45,6 +48,10 @@ final class SensorSync {
      */
     static synchronized Result sync(Context ctx, long afterFlushMs) {
         Result r = new Result();
+        if (ctx == null || !ConsentActivity.agreed(ctx)) {
+            r.diag = "Согласия на обработку данных нет";
+            return r;
+        }
 
         SensorManager sm = (SensorManager) ctx.getSystemService(Context.SENSOR_SERVICE);
         Sensor sensor = sm == null ? null : sm.getDefaultSensor(Sensor.TYPE_STEP_COUNTER);
@@ -54,6 +61,20 @@ final class SensorSync {
             return r;
         }
         r.hasSensor = true;
+
+        // Пока ждём первое событие и ответ на flush, процессор не должен уснуть:
+        // иначе будильник разбудит receiver, а показание датчика придёт уже утром.
+        // Держим короткий wakelock только на время сеанса (сам снимется по таймауту).
+        PowerManager.WakeLock wake = null;
+        try {
+            PowerManager pm = (PowerManager) ctx.getSystemService(Context.POWER_SERVICE);
+            if (pm != null) {
+                wake = pm.newWakeLock(PowerManager.PARTIAL_WAKE_LOCK, "shagosad:sensor-sync");
+                wake.setReferenceCounted(false);
+                wake.acquire(20000L);
+            }
+        } catch (Exception ignored) { wake = null; }
+        try {
 
         final List<SensorEvent> events = Collections.synchronizedList(new ArrayList<SensorEvent>());
         final CountDownLatch first = new CountDownLatch(1);
@@ -90,6 +111,7 @@ final class SensorSync {
         } catch (Exception ignored) { }
         long deadline = SystemClock.elapsedRealtime() + Math.max(800L, afterFlushMs);
         while (SystemClock.elapsedRealtime() < deadline) {
+            if (!ConsentActivity.agreed(ctx)) break;
             boolean changed = false;
             synchronized (events) {
                 if (events.size() > before) {
@@ -111,6 +133,7 @@ final class SensorSync {
         } catch (InterruptedException ignored) { }
 
         sm.unregisterListener(listener);
+        if (!ConsentActivity.agreed(ctx)) return r;
 
         // пересчёт времени события в «настенное» время телефона
         long anchorWall = System.currentTimeMillis();
@@ -125,8 +148,9 @@ final class SensorSync {
                 long raw = Math.round(e.values[0]);
                 batch.add(new long[]{wall, e.timestamp, raw});
                 r.raw = (int) raw;
+                r.gotReading = true;
             }
-            saved = Steps.addAll(ctx, batch);
+            if (ConsentActivity.agreed(ctx)) saved = Steps.addAll(ctx, batch);
             r.batchSize = events.size();
         }
 
@@ -162,6 +186,9 @@ final class SensorSync {
                 + ", батчинг " + (fifoMax > 0 ? "да" : "нет") + ", raw " + r.raw);
 
         return r;
+        } finally {
+            try { if (wake != null && wake.isHeld()) wake.release(); } catch (Exception ignored) { }
+        }
     }
 
     /** Разрешение на распознавание активности: без него счётчик шагов молчит. */

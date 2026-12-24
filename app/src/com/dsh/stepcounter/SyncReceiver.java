@@ -19,6 +19,7 @@ public class SyncReceiver extends BroadcastReceiver {
     @Override
     public void onReceive(Context context, Intent intent) {
         Context app = context.getApplicationContext();
+        if (!ConsentActivity.agreed(app)) return;
         // следующая побудка — сразу, не дожидаясь успеха замера
         AlarmScheduler.scheduleSync(app);
 
@@ -44,7 +45,7 @@ public class SyncReceiver extends BroadcastReceiver {
         new Thread(new Runnable() {
             @Override public void run() {
                 try {
-                    syncNow(app, waitMs);
+                    if (ConsentActivity.agreed(app)) syncNow(app, waitMs);
                 } finally {
                     if (pending != null) pending.finish();
                 }
@@ -55,12 +56,18 @@ public class SyncReceiver extends BroadcastReceiver {
     /** Синхронный замер: ждёт датчик, сохраняет шаги и перерисовывает виджет. */
     static void syncNow(Context context, long waitMs) {
         Context app = context.getApplicationContext();
+        if (!ConsentActivity.agreed(app)) return;
         try {
             SensorSync.sync(app, waitMs);
+            if (!ConsentActivity.agreed(app)) return;
             GameState g = GameState.load(app);
+            if (!g.isCurrent()) return;
             g.repairMidnightSteps(app);
-            g.checkMissedDays(app);
-            g.save(app);
+            // Сохраняем только если проверка что-то изменила: иначе фоновый замер
+            // мог перезаписать воду, которую главный экран начислил параллельно.
+            if (g.checkMissedDays(app)) g.save(app);
+            if (!ConsentActivity.agreed(app)) return;
+            if (!g.isCurrent()) return;   // сад сбросили/восстановили, пока шёл фоновый замер
             Steps.prefs(app).edit()
                     .putLong("last_step_sync", System.currentTimeMillis())
                     .remove("widget_busy_at")

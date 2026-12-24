@@ -12,14 +12,12 @@ import android.graphics.Path;
 import android.graphics.RadialGradient;
 import android.graphics.RectF;
 import android.graphics.Shader;
-import android.graphics.Typeface;
-import android.graphics.drawable.GradientDrawable;
 import android.os.Bundle;
 import android.os.SystemClock;
-import android.util.TypedValue;
 import android.view.Gravity;
 import android.view.View;
 import android.view.ViewGroup;
+import android.view.WindowInsets;
 import android.widget.Button;
 import android.widget.FrameLayout;
 import android.widget.LinearLayout;
@@ -58,8 +56,9 @@ public class AchievementActivity extends Activity {
 
     @Override
     protected void onCreate(Bundle b) {
-        super.onCreate(b);
         Theme.load(this);
+        setTheme(Theme.styleRes());
+        super.onCreate(b);
         Theme.bars(this);
 
         String id = getIntent().getStringExtra(EXTRA_ID);
@@ -80,53 +79,63 @@ public class AchievementActivity extends Activity {
         root.setBackgroundColor(Theme.BG_TOP);
 
         Fireworks fireworks = new Fireworks(this, color);
+        fireworks.setImportantForAccessibility(View.IMPORTANT_FOR_ACCESSIBILITY_NO);
         root.addView(fireworks, new FrameLayout.LayoutParams(
                 ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT));
 
         LinearLayout column = new LinearLayout(this);
         column.setOrientation(LinearLayout.VERTICAL);
         column.setGravity(Gravity.CENTER_HORIZONTAL);
-        column.setPadding(dp(28), dp(30), dp(28), dp(26));
+        column.setPadding(dp(Ui.SCREEN_PAD), dp(Ui.S3), dp(Ui.SCREEN_PAD), dp(Ui.S4));
+        column.setOnApplyWindowInsetsListener(new View.OnApplyWindowInsetsListener() {
+            @Override public WindowInsets onApplyWindowInsets(View v, WindowInsets in) {
+                v.setPadding(dp(Ui.SCREEN_PAD), in.getSystemWindowInsetTop() + dp(Ui.S3),
+                        dp(Ui.SCREEN_PAD), in.getSystemWindowInsetBottom() + dp(Ui.S4));
+                return in;
+            }
+        });
 
         final MedalView medal = new MedalView(this, ach.id, color);
+        // медаль и салют — праздничный декор: TalkBack читает название и описание ниже
+        medal.setImportantForAccessibility(View.IMPORTANT_FOR_ACCESSIBILITY_NO);
         LinearLayout.LayoutParams mlp = new LinearLayout.LayoutParams(
                 ViewGroup.LayoutParams.MATCH_PARENT, 0, 1f);
         column.addView(medal, mlp);
 
         // «ДОСТИЖЕНИЕ ПОЛУЧЕНО» ниже медали и крупнее — так читается сразу
         TextView cap = new TextView(this);
-        cap.setText("ДОСТИЖЕНИЕ ПОЛУЧЕНО");
+        cap.setText("Достижение получено");
         cap.setTextColor(Theme.ACCENT_SOFT);
-        cap.setTextSize(TypedValue.COMPLEX_UNIT_SP, 19);
-        cap.setLetterSpacing(0.12f);
+        cap.setTextSize(Ui.T_CAPTION);
         cap.setGravity(Gravity.CENTER);
         cap.setIncludeFontPadding(false);
-        cap.setTypeface(Typeface.create("sans-serif-medium", Typeface.NORMAL));
+        cap.setTypeface(Ui.medium());
         LinearLayout.LayoutParams clp = new LinearLayout.LayoutParams(
                 ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT);
-        clp.topMargin = dp(10);
+        clp.topMargin = dp(Ui.S3);
         column.addView(cap, clp);
 
         TextView title = new TextView(this);
         title.setText(ach.title);
         title.setTextColor(Theme.TEXT);
-        title.setTextSize(TypedValue.COMPLEX_UNIT_SP, 27);
+        title.setTextSize(27f);
+        Ui.capTitle(title);
         title.setGravity(Gravity.CENTER);
         title.setIncludeFontPadding(false);
-        title.setTypeface(Typeface.create("sans-serif-light", Typeface.NORMAL));
+        title.setTypeface(Ui.medium());
         LinearLayout.LayoutParams tlp = new LinearLayout.LayoutParams(
                 ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT);
-        tlp.topMargin = dp(8);
+        tlp.topMargin = dp(Ui.S2);
         column.addView(title, tlp);
 
         TextView desc = new TextView(this);
         desc.setText(ach.desc);
         desc.setTextColor(Theme.MUTED);
-        desc.setTextSize(TypedValue.COMPLEX_UNIT_SP, 14);
+        desc.setTextSize(Ui.T_BODY);
         desc.setGravity(Gravity.CENTER);
         LinearLayout.LayoutParams dlp = new LinearLayout.LayoutParams(
                 ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT);
-        dlp.topMargin = dp(6);
+        dlp.topMargin = dp(Ui.S2);
         column.addView(desc, dlp);
 
         // когда медаль получена — дата под описанием (для старых сохранений её может не быть)
@@ -134,35 +143,24 @@ public class AchievementActivity extends Activity {
         if (gotOn != null && gotOn.length() > 0) {
             TextView when = new TextView(this);
             when.setText("получено " + humanDay(gotOn));
-            when.setTextColor(Theme.FAINT);
-            when.setTextSize(TypedValue.COMPLEX_UNIT_SP, 12.5f);
-            when.setLetterSpacing(0.04f);
+            when.setTextColor(Theme.MUTED);
+            when.setTextSize(Ui.T_CAPTION);
             when.setGravity(Gravity.CENTER);
             LinearLayout.LayoutParams wlp = new LinearLayout.LayoutParams(
                     ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT);
-            wlp.topMargin = dp(8);
+            wlp.topMargin = dp(Ui.S2);
             column.addView(when, wlp);
         }
 
-        Button close = new Button(this);
-        close.setText("Закрыть");
-        close.setAllCaps(false);
-        close.setTextSize(TypedValue.COMPLEX_UNIT_SP, 15);
-        close.setTextColor(Theme.ON_ACCENT);
-        // скругление как у остальных кнопок приложения (26 dp), иначе угловатый вид выбивается
-        GradientDrawable bg = new GradientDrawable();
-        bg.setColor(Theme.ACCENT);
-        bg.setCornerRadius(dp(26));
-        close.setBackground(bg);
-        close.setPadding(0, 0, 0, 0);
+        Button close = Ui.primary(this, "Закрыть");
         close.setOnClickListener(new View.OnClickListener() {
             @Override public void onClick(View v) {
                 startNextOrFinish();
             }
         });
         LinearLayout.LayoutParams blp = new LinearLayout.LayoutParams(
-                ViewGroup.LayoutParams.MATCH_PARENT, dp(52));
-        blp.topMargin = dp(20);
+                ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT);
+        blp.topMargin = dp(Ui.S4);
         column.addView(close, blp);
 
         root.addView(column, new FrameLayout.LayoutParams(

@@ -24,15 +24,20 @@ $adb  = 'C:\Godot\SHAGOSAD-RAZRABOTKA\_env\android-sdk\platform-tools\adb.exe'
 $jar  = Join-Path $root 'sdk\android-35\android.jar'
 $app  = Join-Path $root 'stepapp'
 $ks   = 'C:\Godot\SHAGOSAD-RAZRABOTKA\_from_phone\keys\stepkey.keystore'
-# Пароль ключа подписи в скрипте не хранится: он берётся из переменной STEP_KS_PASS
-# или из secrets.local.ps1 (этот файл в репозиторий не попадает).
+# Пароль ключа подписи в скрипте не хранится: он берётся из STEP_KS_PASS
+# или из файла вне проекта C:\Godot\_secrets\stepkey.pass.
 $ksPass = $env:STEP_KS_PASS
-if (-not $ksPass) {
-    $secFile = Join-Path $root 'secrets.local.ps1'
-    if (Test-Path $secFile) { . $secFile }
+$passFile = 'C:\Godot\_secrets\stepkey.pass'
+if (-not $ksPass -and (Test-Path $passFile)) {
+    $ksPass = ([IO.File]::ReadAllText($passFile, [Text.Encoding]::UTF8)).Trim()
 }
-if (-not $ksPass) { throw 'Нет пароля от ключа: задайте STEP_KS_PASS или создайте secrets.local.ps1' }
-$out  = Join-Path $root $Out
+if (-not $ksPass) { throw 'Нет пароля от ключа: задайте STEP_KS_PASS или файл C:\Godot\_secrets\stepkey.pass' }
+$env:STEP_KS_PASS = $ksPass
+$rootFull = [IO.Path]::GetFullPath($root).TrimEnd('\') + '\'
+$out  = [IO.Path]::GetFullPath((Join-Path $root $Out))
+if (-not $out.StartsWith($rootFull, [StringComparison]::OrdinalIgnoreCase) -or $out.TrimEnd('\') -eq [IO.Path]::GetFullPath($root).TrimEnd('\')) {
+    throw "-Out должен указывать на подкаталог внутри stepbuild, а не наружу: $Out"
+}
 $resCache = Join-Path $root '.rescache'
 
 # отпечаток сертификата, которым подписан установленный на телефоне APK
@@ -59,11 +64,19 @@ New-Item -ItemType Directory -Force -Path "$out\res", "$out\gen", "$out\classes"
 Step 1 'aapt2 compile'
 New-Item -ItemType Directory -Force -Path $resCache | Out-Null
 $cached = Join-Path $resCache 'res.zip'
-$newestRes = Get-ChildItem "$app\res" -Recurse -File | Sort-Object LastWriteTime -Descending | Select-Object -First 1
-$needCompile = $FreshRes -or (-not (Test-Path $cached)) -or ($newestRes.LastWriteTime -gt (Get-Item $cached).LastWriteTime)
+$resFiles = Get-ChildItem "$app\res" -Recurse -File
+$newestRes = $resFiles | Sort-Object LastWriteTime -Descending | Select-Object -First 1
+# Отпечаток учитывает и удаление, и переименование файлов, а не только дату самого свежего.
+$resSignal = (($resFiles | ForEach-Object {
+    $_.FullName.Substring($app.Length) + '|' + $_.Length + '|' + $_.LastWriteTimeUtc.Ticks
+}) | Sort-Object) -join "`n"
+$sigFile = Join-Path $resCache 'res.signal'
+$oldSignal = if (Test-Path $sigFile) { [IO.File]::ReadAllText($sigFile, [Text.Encoding]::UTF8) } else { '' }
+$needCompile = $FreshRes -or (-not (Test-Path $cached)) -or ($oldSignal -ne $resSignal) -or ($newestRes.LastWriteTime -gt (Get-Item $cached).LastWriteTime)
 if ($needCompile) {
     & "$bt\aapt2.exe" compile --dir "$app\res" -o $cached
     Check 'aapt2 compile'
+    [IO.File]::WriteAllText($sigFile, $resSignal, (New-Object Text.UTF8Encoding($false)))
     Write-Host ("      скомпилировано: {0} КБ, {1}s" -f [math]::Round((Get-Item $cached).Length / 1KB), [math]::Round($phase.Elapsed.TotalSeconds, 1))
 } else {
     Write-Host ("      ресурсы не изменились, беру кэш .rescache ({0}s)" -f [math]::Round($phase.Elapsed.TotalSeconds, 1))
@@ -96,7 +109,7 @@ Step 3 'javac'
 $flavor = Join-Path $app 'src\com\dsh\stepcounter\AppFlavor.java'
 $flavorBody = "package com.dsh.stepcounter;`n`n/** Флейвор сборки: true — версия для магазина (обновления из RuStore). */`npublic final class AppFlavor {`n    public static final boolean STORE = $($Store.IsPresent.ToString().ToLower());`n}`n"
 [IO.File]::WriteAllText($flavor, $flavorBody, (New-Object Text.UTF8Encoding($false)))
-Write-Host ("      флейвор: {0}" -f $(if ($Store) { 'магазин (без обновлялки)' } else { 'GitHub (с обновлялкой)' })) -ForegroundColor DarkGray
+Write-Host ("      флейвор: {0}" -f $(if ($Store) { 'магазин (без обновлялки; скрытое меню разработчика остаётся)' } else { 'GitHub' })) -ForegroundColor DarkGray
 # Обновлялка: в магазинной сборке её код не нужен вовсе — Play Protect считает
 # «качает и ставит APK» признаком вредоносного загрузчика и блокирует установку.
 # Обновление с GitHub убрано: приложение обновляется только из RuStore.
@@ -141,9 +154,22 @@ Copy-Item "$out\base.apk" "$out\unsigned.apk" -Force
 Add-Type -AssemblyName System.IO.Compression.FileSystem
 $zip = [System.IO.Compression.ZipFile]::Open("$out\unsigned.apk", 'Update')
 [System.IO.Compression.ZipFileExtensions]::CreateEntryFromFile($zip, "$out\dex\classes.dex", 'classes.dex') | Out-Null
+# Ассеты приложения (встроенная Web-сборка «Стражей сезонов» и будущие файлы). Пишем имена
+# вручную через прямой слеш: aapt2 -A на Windows сохранял обратный, и AssetManager не находил файл.
+$assetsRoot = Join-Path $app 'assets'
+if (Test-Path -LiteralPath $assetsRoot) {
+    $assetCount = 0
+    foreach ($assetFile in Get-ChildItem -LiteralPath $assetsRoot -Recurse -File) {
+        $rel = $assetFile.FullName.Substring($assetsRoot.Length + 1).Replace('\', '/')
+        $entryName = 'assets/' + $rel
+        [System.IO.Compression.ZipFileExtensions]::CreateEntryFromFile($zip, $assetFile.FullName, $entryName, [System.IO.Compression.CompressionLevel]::Optimal) | Out-Null
+        $assetCount++
+    }
+    Write-Host ("      ассетов приложения: {0}" -f $assetCount) -ForegroundColor DarkGray
+}
 $zip.Dispose()
 
-& "$bt\apksigner.bat" sign --ks $ks --ks-pass "pass:$ksPass" --key-pass "pass:$ksPass" `
+& "$bt\apksigner.bat" sign --ks $ks --ks-pass env:STEP_KS_PASS --key-pass env:STEP_KS_PASS `
     --out "$out\ShagoSad.apk" "$out\unsigned.apk"
 Check 'apksigner sign'
 
@@ -180,94 +206,88 @@ Write-Host ("ГОТОВО: {0}" -f $apk.FullName) -ForegroundColor Green
 Write-Host ("        {0} МБ, всего {1}s" -f [math]::Round($apk.Length / 1MB, 1), [math]::Round($sw.Elapsed.TotalSeconds, 1)) -ForegroundColor Green
 Write-Host ("        SHA256 {0}" -f (Get-FileHash $apk.FullName -Algorithm SHA256).Hash) -ForegroundColor Green
 
-# ---------- установка ----------
+# ---------- установка / выгрузка ----------
 if ($Install) {
     Write-Host ''
-    Write-Host 'Установка обновлением на телефон...' -ForegroundColor Cyan
-    # Боевой телефон владельца (HONOR PTP-N49) — только магазинная версия из RuStore.
-    # Туда не ставим никогда: даже по ошибке, если он окажется единственным подключённым.
-    $devSerials = @('eb17caa0')                      # рабочий Realme RMX5079
-    $combatSerials = @('AXUG024C13000138')           # боевой HONOR PTP-N49
+    Write-Host 'Установка на HONOR...' -ForegroundColor Cyan
+    # Единственный телефон проекта — боевой HONOR PTP-N49. dev-APK ставим только
+    # по явному -OnCombat; никаких других телефонов и выбора «первого попавшегося».
+    $combatSerial = 'AXUG024C13000138'
     $attached = @(& $adb devices | Select-Object -Skip 1 | Where-Object { $_ -match '\sdevice$' } |
                   ForEach-Object { ($_ -split '\s+')[0] })
-    $target = @($attached | Where-Object { $devSerials -contains $_ }) | Select-Object -First 1
-    if (-not $target) {
-        $target = @($attached | Where-Object { $combatSerials -notcontains $_ }) | Select-Object -First 1
+    $target = $null
+    if (($attached -contains $combatSerial) -and $OnCombat) {
+        $target = $combatSerial
+        Write-Host ('        вижу HONOR PTP-N49 ({0})' -f $target) -ForegroundColor DarkGray
     }
     if (-not $target) {
-        $combat = @($attached | Where-Object { $combatSerials -contains $_ }) | Select-Object -First 1
-        if ($combat -and $OnCombat) {
-            $target = $combat
-            Write-Host ("        ставлю на боевой HONOR по флагу -OnCombat ({0})" -f $target) -ForegroundColor Yellow
-        } else {
-            Write-Host '        рабочий телефон не подключён — установку пропускаю' -ForegroundColor Yellow
-            Write-Host '        (на боевой HONOR ставлю только с флагом -OnCombat)' -ForegroundColor DarkGray
+        if (-not $NoPhone) {
+            throw 'Установка не выполнена: HONOR PTP-N49 не подключён по Wi-Fi или не задан -OnCombat (нужно прямое «да» владельца).'
         }
-    }
-    if (-not $target) {
-        # ставить некуда — молча выходим из блока установки
-    } elseif (-not $NoPhone) {
-        Write-Host ("        ставлю на {0}" -f $target) -ForegroundColor DarkGray
-        & $adb -s $target install -r $apk.FullName
-        Check 'adb install'
+        Write-Host '        телефон не выбран для установки — выгрузку пропускаю (-NoPhone)' -ForegroundColor Yellow
     } else {
-        Write-Host '        на телефон не ставлю (-NoPhone: обновления только из RuStore)' -ForegroundColor DarkGray
+        if ($NoPhone) {
+            Write-Host '        на телефон не ставлю (-NoPhone: только выгрузка в папку)' -ForegroundColor DarkGray
+        } else {
+            Write-Host ("        ставлю на {0}" -f $target) -ForegroundColor DarkGray
+            & $adb -s $target install -r $apk.FullName
+            Check 'adb install'
+        }
+
+        # ---------- выгрузка в папку телефона ----------
+        # Папка Download/Шагомер — то, откуда APK пересылают людям. Все команды
+        # строго к выбранному устройству через -s, чтобы не задеть чужой телефон.
+        $dist = '/sdcard/Download/Шагомер'
+        $mfText = [IO.File]::ReadAllText("$app\AndroidManifest.xml")
+        $vName = ([regex]::Match($mfText, 'versionName="([^"]+)"')).Groups[1].Value
+        $vCode = ([regex]::Match($mfText, 'versionCode="([^"]+)"')).Groups[1].Value
+        $verLabel = "$vName ($vCode)"
+        $sha = (Get-FileHash $apk.FullName -Algorithm SHA256).Hash.ToLower()
+        & $adb -s $target shell "mkdir -p '$dist'" | Out-Null
+
+        # 1) APK под прежним именем — чтобы не плодить файлы на телефоне
+        & $adb -s $target push $apk.FullName "$dist/ШагоСад.apk"
+        Check 'adb push apk'
+
+        # 2) версия и контрольная сумма
+        $stamp = "версия $verLabel" + "`r`n" +
+                 "собрано " + (Get-Date -Format 'dd.MM.yyyy HH:mm') + "`r`n" +
+                 "SHA256 $sha" + "`r`n"
+        $tmpVer = Join-Path $env:TEMP 'shagosad-version.txt'
+        [IO.File]::WriteAllText($tmpVer, $stamp, (New-Object Text.UTF8Encoding($false)))
+        & $adb -s $target push $tmpVer "$dist/версия.txt"
+        Check 'adb push версия'
+
+        # 3) паспорт: строку версии берём из манифеста, чтобы документ не отставал
+        $proj = Join-Path $root 'PROJECT.md'
+        $md = [IO.File]::ReadAllText($proj, [Text.Encoding]::UTF8)
+        $md = [regex]::Replace($md, '- версия: versionCode \d+ / versionName [\w.\-]+',
+                               "- версия: versionCode $vCode / versionName $vName")
+        [IO.File]::WriteAllText($proj, $md, (New-Object Text.UTF8Encoding($false)))
+        & $adb -s $target push $proj "$dist/ПАСПОРТ-ПРОЕКТА.md"
+        Check 'adb push паспорт'
+
+        # 4) читай-меня из шаблона в репозитории
+        $readmeSrc = Join-Path $root 'distribution\ЧИТАЙ-МЕНЯ.txt'
+        $readme = [IO.File]::ReadAllText($readmeSrc, [Text.Encoding]::UTF8)
+        $readme = $readme.Replace('@VERSION@', $verLabel)
+        $readme = $readme.Replace('@APK_SIZE@', ('{0:N0} КБ' -f ($apk.Length / 1KB) -replace ',', ' '))
+        $tmpReadme = Join-Path $env:TEMP 'shagosad-readme.txt'
+        [IO.File]::WriteAllText($tmpReadme, $readme, (New-Object Text.UTF8Encoding($false)))
+        & $adb -s $target push $tmpReadme "$dist/ЧИТАЙ-МЕНЯ.txt"
+        Check 'adb push readme'
+
+        # 5) исходники
+        $zipTmp = Join-Path $env:TEMP 'shagosad-src.zip'
+        if (Test-Path $zipTmp) { Remove-Item $zipTmp -Force }
+        $srcItems = @("$app\src", "$app\res", "$app\AndroidManifest.xml", $proj, (Join-Path $root 'build.ps1'))
+        Compress-Archive -Path $srcItems -DestinationPath $zipTmp -Force
+        & $adb -s $target push $zipTmp "$dist/исходники-шагомер.zip"
+        Check 'adb push исходники'
+
+        # 6) контроль: файл на телефоне обязан совпасть с собранным
+        $devSha = ((& $adb -s $target shell "sha256sum '$dist/ШагоСад.apk'") -split '\s+')[0]
+        if ($devSha -ne $sha) { throw "APK на телефоне не совпал по хешу: $devSha != $sha" }
+        Write-Host ("        выгружено в Download/Шагомер: {0}, хеш совпал" -f $verLabel) -ForegroundColor Green
     }
-
-    # ---------- выгрузка в папку телефона ----------
-    # Папка Download/Шагомер — то, откуда APK пересылают людям. Раньше она
-    # обновлялась руками и в ней остался APK от старой версии, поэтому теперь
-    # каждый билд кладёт туда APK, паспорт, читай-меня, версию и исходники.
-    $dist = '/sdcard/Download/Шагомер'
-    $mfText = [IO.File]::ReadAllText("$app\AndroidManifest.xml")
-    $vName = ([regex]::Match($mfText, 'versionName="([^"]+)"')).Groups[1].Value
-    $vCode = ([regex]::Match($mfText, 'versionCode="([^"]+)"')).Groups[1].Value
-    $verLabel = "$vName ($vCode)"
-    $sha = (Get-FileHash $apk.FullName -Algorithm SHA256).Hash.ToLower()
-    & $adb shell "mkdir -p '$dist'" | Out-Null
-
-    # 1) APK под прежним именем — чтобы не плодить файлы на телефоне
-    & $adb push $apk.FullName "$dist/ШагоСад.apk"
-    Check 'adb push apk'
-
-    # 2) версия и контрольная сумма
-    $stamp = "версия $verLabel" + "`r`n" +
-             "собрано " + (Get-Date -Format 'dd.MM.yyyy HH:mm') + "`r`n" +
-             "SHA256 $sha" + "`r`n"
-    $tmpVer = Join-Path $env:TEMP 'shagosad-version.txt'
-    [IO.File]::WriteAllText($tmpVer, $stamp, (New-Object Text.UTF8Encoding($false)))
-    & $adb push $tmpVer "$dist/версия.txt"
-    Check 'adb push версия'
-
-    # 3) паспорт: строку версии берём из манифеста, чтобы документ не отставал
-    $proj = Join-Path $root 'PROJECT.md'
-    $md = [IO.File]::ReadAllText($proj, [Text.Encoding]::UTF8)
-    $md = [regex]::Replace($md, '- версия: versionCode \d+ / versionName [\w.\-]+',
-                           "- версия: versionCode $vCode / versionName $vName")
-    [IO.File]::WriteAllText($proj, $md, (New-Object Text.UTF8Encoding($false)))
-    & $adb push $proj "$dist/ПАСПОРТ-ПРОЕКТА.md"
-    Check 'adb push паспорт'
-
-    # 4) читай-меня из шаблона в репозитории
-    $readmeSrc = Join-Path $root 'distribution\ЧИТАЙ-МЕНЯ.txt'
-    $readme = [IO.File]::ReadAllText($readmeSrc, [Text.Encoding]::UTF8)
-    $readme = $readme.Replace('@VERSION@', $verLabel)
-    $readme = $readme.Replace('@APK_SIZE@', ('{0:N0} КБ' -f ($apk.Length / 1KB) -replace ',', ' '))
-    $tmpReadme = Join-Path $env:TEMP 'shagosad-readme.txt'
-    [IO.File]::WriteAllText($tmpReadme, $readme, (New-Object Text.UTF8Encoding($false)))
-    & $adb push $tmpReadme "$dist/ЧИТАЙ-МЕНЯ.txt"
-    Check 'adb push readme'
-
-    # 5) исходники
-    $zipTmp = Join-Path $env:TEMP 'shagosad-src.zip'
-    if (Test-Path $zipTmp) { Remove-Item $zipTmp -Force }
-    Compress-Archive -Path "$app\src", "$app\src-github", "$app\src-store", "$app\res", "$app\AndroidManifest.xml", $proj, (Join-Path $root 'build.ps1') `
-                     -DestinationPath $zipTmp -Force
-    & $adb push $zipTmp "$dist/исходники-шагомер.zip"
-    Check 'adb push исходники'
-
-    # 6) контроль: файл на телефоне обязан совпасть с собранным
-    $devSha = ((& $adb shell "sha256sum '$dist/ШагоСад.apk'") -split '\s+')[0]
-    if ($devSha -ne $sha) { throw "APK на телефоне не совпал по хешу: $devSha != $sha" }
-    Write-Host ("        выгружено в Download/Шагомер: {0}, хеш совпал" -f $verLabel) -ForegroundColor Green
 }

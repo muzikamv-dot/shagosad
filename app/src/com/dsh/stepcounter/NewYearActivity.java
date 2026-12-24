@@ -2,9 +2,11 @@ package com.dsh.stepcounter;
 
 import android.app.Activity;
 import android.content.Context;
+import android.content.Intent;
 import android.graphics.Bitmap;
 import android.graphics.BitmapFactory;
 import android.graphics.Canvas;
+import android.graphics.Color;
 import android.graphics.Matrix;
 import android.graphics.Paint;
 import android.graphics.RectF;
@@ -17,6 +19,8 @@ import android.view.Gravity;
 import android.view.MotionEvent;
 import android.view.View;
 import android.view.ViewGroup;
+import android.view.WindowInsets;
+import android.widget.Button;
 import android.widget.FrameLayout;
 import android.widget.HorizontalScrollView;
 import android.widget.ImageView;
@@ -30,11 +34,12 @@ import java.util.List;
 import java.util.Random;
 
 /**
- * Экран новогоднего ивента: фон, снег, ёлка на сугробе, адвент-календарь и
+ * Экран новогоднего события: фон, снег, ёлка на сугробе, адвент-календарь и
  * перетаскивание украшений на ёлку.
  *
- * Адвент по датам: окошко дня открывается в свой день, пропущенные не сгорают.
- * В тестовом режиме (флаг «ивент включён») открываются все.
+ * Адвент по датам: окошки открываются, когда пришла их дата; пропущенные
+ * не сгорают и с 20.12.2026 открываются все сразу, в любом порядке.
+ * В тестовом режиме (когда даты не проверяются) открываются все.
  */
 public class NewYearActivity extends Activity {
 
@@ -46,6 +51,7 @@ public class NewYearActivity extends Activity {
     private TextView adventCounter;
     private final LinearLayout[] adventCells = new LinearLayout[NewYear.DAYS + 1];
     private TextView adventHint;
+    private TextView adventTapHint;
     private FrameLayout giftsOverlay;
     private TextView giftsCounter;
     private final LinearLayout[] giftCells = new LinearLayout[NewYear.GIFTS + 1];
@@ -55,11 +61,19 @@ public class NewYearActivity extends Activity {
     private ImageView summaryImage;
     private Bitmap summaryBitmap;
     private FrameLayout trayLayer;
+    private HorizontalScrollView trayScroll;
+    private TextView trayEmpty;
+    private View topBarView, bottomBarView;
     private int adventCellPx;
     private LinearLayout trayHolder;
     private float downRawX, downRawY;
     private boolean dragFar;
     private int boxOrn = -1;
+    /** Перенос игрушки из коробки на ёлку: палец ведёт игрушку, отпустил — повесилась. */
+    private boolean trayDragging;
+    private int trayDragOrn = -1;
+    private float trayDownRawX, trayDownRawY;
+    private View trayScrim;
     private SoundPool sounds;
     private int bellSound = -1;
 
@@ -77,13 +91,24 @@ public class NewYearActivity extends Activity {
         if (bellId != 0) bellSound = sounds.load(this, bellId, 1);
 
         FrameLayout root = new FrameLayout(this);
-        root.setBackgroundColor(0xFF0B1020);
+        root.setBackgroundColor(Theme.BACKGROUND);
+        // D-05: системные отступы (статус-бар, камера, навигационная панель)
+        // вместо жёсткого topMargin.
+        root.setOnApplyWindowInsetsListener(new View.OnApplyWindowInsetsListener() {
+            @Override public WindowInsets onApplyWindowInsets(View v, WindowInsets insets) {
+                v.setPadding(0, insets.getSystemWindowInsetTop(), 0, insets.getSystemWindowInsetBottom());
+                return insets;
+            }
+        });
 
         scene = new SceneView(this);
         root.addView(scene, new FrameLayout.LayoutParams(
                 ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT));
 
-        root.addView(buildTopBar(), topBarParams());
+        topBarView = buildTopBar();
+        bottomBarView = buildBottomBar();
+        root.addView(topBarView, topBarParams());
+        if (bottomBarView != null) root.addView(bottomBarView, bottomBarParams());
         root.addView(buildTray(), new FrameLayout.LayoutParams(
                 ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT));
         root.addView(buildAdventOverlay(), new FrameLayout.LayoutParams(
@@ -102,129 +127,223 @@ public class NewYearActivity extends Activity {
     private FrameLayout.LayoutParams topBarParams() {
         FrameLayout.LayoutParams lp = new FrameLayout.LayoutParams(
                 ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT);
-        lp.topMargin = dp(34);
-        lp.leftMargin = dp(16);
-        lp.rightMargin = dp(16);
+        lp.topMargin = dp(12);
+        lp.leftMargin = dp(Ui.SCREEN_PAD);
+        lp.rightMargin = dp(Ui.SCREEN_PAD);
         return lp;
     }
 
-    /** Шапка: назад и название, ниже — три одинаковые кнопки в один ряд. */
+    /** Верх экрана: шапка с навигацией и сразу под ней — компактное меню ёлки. */
     private View buildTopBar() {
-        LinearLayout wrap = new LinearLayout(this);
-        wrap.setOrientation(LinearLayout.VERTICAL);
+        LinearLayout chrome = new LinearLayout(this);
+        chrome.setOrientation(LinearLayout.VERTICAL);
 
-        LinearLayout row1 = new LinearLayout(this);
-        row1.setOrientation(LinearLayout.HORIZONTAL);
-        row1.setGravity(Gravity.CENTER_VERTICAL);
+        LinearLayout row = new LinearLayout(this);
+        row.setOrientation(LinearLayout.HORIZONTAL);
+        row.setGravity(Gravity.CENTER_VERTICAL);
+        row.setBackground(roundBg(Theme.SURFACE, Ui.R_MEDIUM, Theme.STROKE));
+        row.setPadding(dp(Ui.S3), dp(Ui.S1), dp(Ui.S1), dp(Ui.S1));
 
-        TextView back = new TextView(this);
-        back.setText("‹");
-        back.setTextSize(30);
-        back.setTextColor(0xFFDCE6F5);
-        back.setPadding(dp(12), dp(2), dp(14), dp(6));
-        GradientDrawable bbg = new GradientDrawable();
-        bbg.setCornerRadius(dp(18));
-        bbg.setColor(0x66101830);
-        back.setBackground(bbg);
-        back.setOnClickListener(new View.OnClickListener() {
+        TextView title = Ui.title(this, "Ёлка");
+        row.addView(title, new LinearLayout.LayoutParams(
+                0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f));
+
+        Button close = new Button(this);
+        close.setText("Закрыть");
+        close.setAllCaps(false);
+        close.setTextColor(Theme.MUTED);
+        close.setTextSize(Ui.T_CAPTION);
+        close.setBackground(null);
+        close.setPadding(dp(Ui.S3), 0, dp(Ui.S3), 0);
+        close.setMinHeight(dp(Ui.TOUCH));
+        close.setMinimumHeight(dp(Ui.TOUCH));
+        close.setMinWidth(dp(Ui.TOUCH));
+        close.setMinimumWidth(dp(Ui.TOUCH));
+        close.setContentDescription("Закрыть ёлку");
+        close.setOnClickListener(new View.OnClickListener() {
             @Override public void onClick(View v) { finish(); }
         });
-        row1.addView(back);
+        row.addView(close);
+        chrome.addView(row, new LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT));
 
-        TextView title = new TextView(this);
-        title.setText("ЁЛКА");
-        title.setTextSize(20);
-        title.setTextColor(0xFFF2F6FF);
-        title.setTypeface(Typeface.create("sans-serif-medium", Typeface.NORMAL));
-        title.setLetterSpacing(0.06f);
-        title.setPadding(dp(12), 0, 0, 0);
-        row1.addView(title, new LinearLayout.LayoutParams(
-                0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f));
-        wrap.addView(row1);
-
-        LinearLayout row2 = new LinearLayout(this);
-        row2.setOrientation(LinearLayout.HORIZONTAL);
-        LinearLayout.LayoutParams r2lp = new LinearLayout.LayoutParams(
+        View menu = buildMenuBar();
+        LinearLayout.LayoutParams mlp = new LinearLayout.LayoutParams(
                 ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT);
-        r2lp.topMargin = dp(10);
+        mlp.topMargin = dp(Ui.GAP);
+        chrome.addView(menu, mlp);
+        return chrome;
+    }
 
-        LinearLayout adventBtn = menuButton("Адвент", "0/31");
-        adventSub = (TextView) adventBtn.getTag();
-        adventBtn.setOnClickListener(new View.OnClickListener() {
-            @Override public void onClick(View v) { showAdvent(true); }
-        });
-        row2.addView(adventBtn, menuParams(0));
+    private FrameLayout.LayoutParams bottomBarParams() {
+        FrameLayout.LayoutParams lp = new FrameLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT);
+        lp.gravity = Gravity.BOTTOM;
+        lp.leftMargin = dp(Ui.SCREEN_PAD);
+        lp.rightMargin = dp(Ui.SCREEN_PAD);
+        lp.bottomMargin = dp(16);
+        return lp;
+    }
 
-        LinearLayout giftBtn = menuButton("Подарки", "0/8");
-        giftSub = (TextView) giftBtn.getTag();
-        giftBtn.setOnClickListener(new View.OnClickListener() {
-            @Override public void onClick(View v) { showGifts(true); }
-        });
-        row2.addView(giftBtn, menuParams(dp(4)));
-
-        LinearLayout boxBtn = menuButton("Коробка", null);
-        boxBtn.setOnClickListener(new View.OnClickListener() {
-            @Override public void onClick(View v) { showTray(); }
-        });
-        row2.addView(boxBtn, menuParams(dp(4)));
-
-        LinearLayout cardBtn = menuButton("Открытка", null);
-        cardBtn.setOnClickListener(new View.OnClickListener() {
-            @Override public void onClick(View v) { makePostcard(); }
-        });
-        row2.addView(cardBtn, menuParams(dp(4)));
-
-        wrap.addView(row2, r2lp);
-
-        // С 1 января под рядом появляется отдельная золотая кнопка итогов года.
-        if (NewYear.summaryAvailable(this)) {
-            LinearLayout.LayoutParams clp = new LinearLayout.LayoutParams(
-                    ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT);
-            clp.topMargin = dp(8);
-            wrap.addView(summaryChip(), clp);
-        }
+    /** Нижняя панель: только главное действие января — «Итоги года». */
+    private View buildBottomBar() {
+        if (!NewYear.summaryAvailable(this)) return null;
+        LinearLayout wrap = new LinearLayout(this);
+        wrap.setOrientation(LinearLayout.VERTICAL);
+        Button summary = summaryButton();
+        wrap.addView(summary, new LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT));
         return wrap;
     }
 
-    /** Кнопка меню: крупная строка и подпись под ней («Адвент» / «12/31»). */
+    /**
+     * Меню ёлки под шапкой: четыре компактные кнопки в один ряд.
+     * Раньше они стояли внизу и закрывали нижние ветки ёлки; владелец попросил
+     * перенести меню наверх. При крупном шрифте подписи идут в одну строку,
+     * а ряд можно прокрутить по горизонтали.
+     */
+    private View buildMenuBar() {
+        final boolean big = getResources().getConfiguration().fontScale >= 1.5f;
+        HorizontalScrollView scroll = new HorizontalScrollView(this);
+        scroll.setHorizontalScrollBarEnabled(false);
+        scroll.setFillViewport(true);
+
+        LinearLayout row = new LinearLayout(this);
+        row.setOrientation(LinearLayout.HORIZONTAL);
+        row.setGravity(Gravity.CENTER_VERTICAL);
+
+        int gap = dp(Ui.GAP);
+        int avail = getResources().getDisplayMetrics().widthPixels - dp(Ui.SCREEN_PAD * 2);
+        int btnW = big ? 0 : Math.max(dp(72), (avail - 3 * gap) / 4);
+
+        LinearLayout adventBtn = menuButton("Адвент", "0/" + NewYear.DAYS);
+        adventSub = (TextView) adventBtn.getTag();
+        adventBtn.setContentDescription("Адвент, открыто " + NewYear.openedCount(game)
+                + " из " + NewYear.DAYS);
+        adventBtn.setOnClickListener(new View.OnClickListener() {
+            @Override public void onClick(View v) { showAdvent(true); }
+        });
+        row.addView(adventBtn, menuButtonParams(true, btnW, big));
+
+        LinearLayout giftBtn = menuButton("Подарки", "0/" + NewYear.GIFTS);
+        giftSub = (TextView) giftBtn.getTag();
+        giftBtn.setContentDescription("Подарки, забрано " + NewYear.giftsOpened(game)
+                + " из " + NewYear.GIFTS);
+        giftBtn.setOnClickListener(new View.OnClickListener() {
+            @Override public void onClick(View v) { showGifts(true); }
+        });
+        row.addView(giftBtn, menuButtonParams(false, btnW, big));
+
+        LinearLayout boxBtn = menuButton("Коробка", null);
+        boxBtn.setContentDescription("Коробка с украшениями");
+        boxBtn.setOnClickListener(new View.OnClickListener() {
+            @Override public void onClick(View v) { showTray(); }
+        });
+        row.addView(boxBtn, menuButtonParams(false, btnW, big));
+
+        LinearLayout cardBtn = menuButton("Открытка", null);
+        cardBtn.setContentDescription("Открытка с ёлкой");
+        cardBtn.setOnClickListener(new View.OnClickListener() {
+            @Override public void onClick(View v) { makePostcard(); }
+        });
+        row.addView(cardBtn, menuButtonParams(false, btnW, big));
+
+        scroll.addView(row, new FrameLayout.LayoutParams(
+                ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT));
+        return scroll;
+    }
+
+    /**
+     * Компактная кнопка меню: подпись и счётчик. При обычном шрифте — двумя
+     * строками, при крупном — в одну строку, чтобы верхняя панель не перекрывала
+     * звезду и верхушку ёлки.
+     */
     private LinearLayout menuButton(String main, String sub) {
+        final boolean big = getResources().getConfiguration().fontScale >= 1.5f;
         LinearLayout b = new LinearLayout(this);
-        b.setOrientation(LinearLayout.VERTICAL);
+        b.setOrientation(big ? LinearLayout.HORIZONTAL : LinearLayout.VERTICAL);
         b.setGravity(Gravity.CENTER);
-        b.setPadding(dp(6), dp(7), dp(6), dp(6));
-        GradientDrawable bg = new GradientDrawable();
-        bg.setCornerRadius(dp(14));
-        bg.setColor(0xCC233A61);
-        bg.setStroke(dp(1), 0x6680B4FF);
-        b.setBackground(bg);
+        b.setMinimumWidth(dp(Ui.TOUCH));
+        b.setMinimumHeight(dp(Ui.TOUCH));
+        b.setPadding(dp(4), dp(6), dp(4), dp(6));
+        b.setBackground(roundBg(Theme.SURFACE, Ui.R_MEDIUM, Theme.STROKE));
+        b.setClickable(true);
+        b.setFocusable(true);
 
         TextView title = new TextView(this);
         title.setText(main);
-        title.setTextSize(11.5f);
-        title.setTextColor(0xFFEAF2FF);
+        title.setTextSize(Ui.T_CAPTION);
+        title.setTextColor(Theme.TEXT);
+        title.setTypeface(Ui.medium());
         title.setGravity(Gravity.CENTER);
-        title.setSingleLine(true);
+        if (big) {
+            title.setSingleLine(true);
+            title.setMaxLines(1);
+        } else {
+            title.setMaxLines(2);
+        }
         b.addView(title);
 
         TextView tail = new TextView(this);
         tail.setText(sub == null ? "" : sub);
-        tail.setTextSize(10);
-        tail.setTextColor(0x99C8D6EC);
+        tail.setTextSize(Ui.T_CAPTION);
+        tail.setTextColor(Theme.MUTED);
         tail.setGravity(Gravity.CENTER);
         tail.setSingleLine(true);
         if (sub == null) tail.setVisibility(View.INVISIBLE);
-        b.addView(tail);
+        if (big) {
+            LinearLayout.LayoutParams tlp = new LinearLayout.LayoutParams(
+                    ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT);
+            tlp.leftMargin = dp(4);
+            b.addView(tail, tlp);
+        } else {
+            b.addView(tail);
+        }
         b.setTag(tail);
         return b;
     }
 
-    private LinearLayout.LayoutParams menuParams(int leftMargin) {
-        LinearLayout.LayoutParams lp = new LinearLayout.LayoutParams(
-                0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f);
-        lp.leftMargin = leftMargin;
+    private LinearLayout.LayoutParams menuButtonParams(boolean firstInRow, int width, boolean big) {
+        LinearLayout.LayoutParams lp;
+        if (big) {
+            lp = new LinearLayout.LayoutParams(
+                    ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT);
+        } else {
+            lp = new LinearLayout.LayoutParams(width, ViewGroup.LayoutParams.WRAP_CONTENT);
+        }
+        if (!firstInRow) lp.leftMargin = dp(Ui.GAP);
         return lp;
     }
 
+    /** Скруглённая заливка из токенов темы. */
+    private GradientDrawable roundBg(int color, int radiusDp, int strokeColor) {
+        GradientDrawable d = new GradientDrawable();
+        d.setCornerRadius(dp(radiusDp));
+        d.setColor(color);
+        if (strokeColor != 0) d.setStroke(dp(1), strokeColor);
+        return d;
+    }
+
+    /** Тот же цвет темы, но с нужной прозрачностью (без литералов в вёрстке). */
+    private static int withAlpha(int color, int alpha) {
+        return Color.argb(alpha, Color.red(color), Color.green(color), Color.blue(color));
+    }
+
+    /** Затемнение оверлея: в светлых темах — тёмный текст темы, в тёмных — фон навигации. */
+    private static int scrimColor(int alpha) {
+        return withAlpha(Theme.isLight() ? Theme.TEXT : Theme.NAV, alpha);
+    }
+
+    /** Карточка оверлея: тональная поверхность темы, радиус 24 dp, поля 16 dp. */
+    private LinearLayout overlayCard() {
+        LinearLayout card = new LinearLayout(this);
+        card.setOrientation(LinearLayout.VERTICAL);
+        card.setBackground(roundBg(Theme.SURFACE, Ui.R_LARGE, Theme.STROKE));
+        card.setPadding(dp(16), dp(16), dp(16), dp(16));
+        // Тап по самой карточке не закрывает окно: закрывают только кнопка «назад» и тап мимо.
+        card.setOnClickListener(null);
+        return card;
+    }
 
     /** Всплывающая коробка с украшениями: появляется по тапу, гаснет сама. */
     private View buildTray() {
@@ -233,7 +352,8 @@ public class NewYearActivity extends Activity {
         layer.setVisibility(View.GONE);
 
         View scrim = new View(this);
-        scrim.setBackgroundColor(0x55000000);
+        trayScrim = scrim;
+        scrim.setBackgroundColor(scrimColor(128));
         scrim.setOnClickListener(new View.OnClickListener() {
             @Override public void onClick(View v) { hideTray(); }
         });
@@ -242,36 +362,43 @@ public class NewYearActivity extends Activity {
 
         LinearLayout holder = new LinearLayout(this);
         holder.setOrientation(LinearLayout.VERTICAL);
-        GradientDrawable bg = new GradientDrawable();
-        bg.setCornerRadius(dp(22));
-        bg.setColor(0xF2101828);
-        bg.setStroke(dp(1), 0x44577BB0);
-        holder.setBackground(bg);
-        holder.setPadding(dp(10), dp(8), dp(10), dp(8));
+        holder.setBackground(roundBg(Theme.SURFACE, Ui.R_LARGE, Theme.STROKE));
+        holder.setPadding(dp(16), dp(16), dp(16), dp(16));
         trayHolder = holder;
 
         TextView hint = new TextView(this);
-        hint.setText("Тапни игрушку — повесится на ёлку · тяни по ёлке, чтобы перевесить");
-        hint.setTextSize(11);
-        hint.setTextColor(0x99C8D6EC);
-        hint.setPadding(dp(6), 0, dp(6), dp(6));
+        hint.setText("Перетащи игрушку на ёлку или коснись её, чтобы повесить сразу");
+        hint.setTextSize(Ui.T_CAPTION);
+        hint.setTextColor(Theme.DIM);
+        hint.setPadding(0, 0, 0, dp(8));
         holder.addView(hint);
 
         HorizontalScrollView scroll = new HorizontalScrollView(this);
         scroll.setHorizontalScrollBarEnabled(false);
+        trayScroll = scroll;
         tray = new LinearLayout(this);
         tray.setOrientation(LinearLayout.HORIZONTAL);
         tray.setGravity(Gravity.CENTER_VERTICAL);
         scroll.addView(tray);
         holder.addView(scroll);
 
+        // D-32: пустое состояние — обычный текст в карточке, а не строка
+        // внутри горизонтальной прокрутки, где длинная подсказка обрезается.
+        TextView empty = new TextView(this);
+        trayEmpty = empty;
+        empty.setTextSize(Ui.T_CAPTION);
+        empty.setTextColor(Theme.MUTED);
+        empty.setPadding(0, dp(4), 0, dp(4));
+        empty.setLineSpacing(dp(2), 1f);
+        empty.setVisibility(View.GONE);
+        holder.addView(empty);
 
         FrameLayout.LayoutParams hlp = new FrameLayout.LayoutParams(
                 ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT);
         hlp.gravity = Gravity.BOTTOM;
-        hlp.bottomMargin = dp(26);
-        hlp.leftMargin = dp(10);
-        hlp.rightMargin = dp(10);
+        hlp.bottomMargin = dp(24);
+        hlp.leftMargin = dp(Ui.SCREEN_PAD);
+        hlp.rightMargin = dp(Ui.SCREEN_PAD);
         layer.addView(holder, hlp);
         return layer;
     }
@@ -285,6 +412,7 @@ public class NewYearActivity extends Activity {
         }
         refreshTray();
         trayLayer.setVisibility(View.VISIBLE);
+        updateChromeA11y();
         trayHolder.setTranslationY(trayHolder.getHeight() > 0 ? trayHolder.getHeight() + dp(40) : dp(400));
         trayHolder.animate().translationY(0f).setDuration(220).start();
     }
@@ -297,43 +425,88 @@ public class NewYearActivity extends Activity {
         trayHolder.animate().translationY(out).setDuration(200).withEndAction(new Runnable() {
             @Override public void run() {
                 if (trayLayer != null) trayLayer.setVisibility(View.GONE);
+                updateChromeA11y();
             }
         }).start();
+    }
+
+    /**
+     * D-35: пока открыто окно поверх ёлки, TalkBack не должен уходить
+     * в скрытые под ним кнопки меню и в нижние слои оверлеев.
+     */
+    private void updateChromeA11y() {
+        View[] layers = { summaryOverlay, prizeOverlay, giftsOverlay, adventOverlay, trayLayer };
+        View top = null;
+        for (View l : layers) {
+            if (l != null && l.getVisibility() == View.VISIBLE) { top = l; break; }
+        }
+        int chromeMode = top == null ? View.IMPORTANT_FOR_ACCESSIBILITY_AUTO
+                : View.IMPORTANT_FOR_ACCESSIBILITY_NO_HIDE_DESCENDANTS;
+        // Скрываем шапку и меню не только от TalkBack, но и из разметки
+        // доступности: под оверлеем они не видны глазами, значит и нажимать
+        // по ним вслепую нельзя. После закрытия окна возвращаем на место.
+        if (topBarView != null) {
+            topBarView.setImportantForAccessibility(chromeMode);
+            topBarView.setVisibility(top == null ? View.VISIBLE : View.INVISIBLE);
+        }
+        if (bottomBarView != null) {
+            bottomBarView.setImportantForAccessibility(chromeMode);
+            bottomBarView.setVisibility(top == null ? View.VISIBLE : View.INVISIBLE);
+        }
+        for (View l : layers) {
+            if (l == null) continue;
+            l.setImportantForAccessibility(l == top ? View.IMPORTANT_FOR_ACCESSIBILITY_AUTO
+                    : View.IMPORTANT_FOR_ACCESSIBILITY_NO_HIDE_DESCENDANTS);
+        }
+    }
+
+    /**
+     * Шапка окна оверлея: стрелка «назад к ёлке» слева, название экрана.
+     * Стрелка закрывает окно, а не весь экран.
+     */
+    private View overlayHeader(String text, final Runnable back) {
+        LinearLayout head = new LinearLayout(this);
+        head.setOrientation(LinearLayout.HORIZONTAL);
+        head.setGravity(Gravity.CENTER_VERTICAL);
+
+        View chev = Ui.chevron(this, Theme.TEXT);
+        chev.setRotation(180f);
+        FrameLayout arrow = Ui.iconButton(this, chev, 24, "Назад к ёлке",
+                new View.OnClickListener() {
+                    @Override public void onClick(View v) { back.run(); }
+                });
+        head.addView(arrow, new LinearLayout.LayoutParams(dp(Ui.TOUCH), dp(Ui.TOUCH)));
+
+        TextView title = Ui.title(this, text);
+        title.setGravity(Gravity.START | Gravity.CENTER_VERTICAL);
+        title.setMaxLines(2);
+        LinearLayout.LayoutParams tlp = new LinearLayout.LayoutParams(
+                0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f);
+        tlp.leftMargin = dp(Ui.GAP);
+        head.addView(title, tlp);
+        return head;
     }
 
     /** Окно адвента: просторная карточка, крупные окошки, 4 в ряд. */
     private View buildAdventOverlay() {
         adventOverlay = new FrameLayout(this);
-        adventOverlay.setBackgroundColor(0xE6060A16);
+        adventOverlay.setBackgroundColor(scrimColor(230));
         adventOverlay.setVisibility(View.GONE);
         adventOverlay.setOnClickListener(new View.OnClickListener() {
             @Override public void onClick(View v) { showAdvent(false); }
         });
 
-        LinearLayout card = new LinearLayout(this);
-        card.setOrientation(LinearLayout.VERTICAL);
-        GradientDrawable cbg = new GradientDrawable();
-        cbg.setCornerRadius(dp(28));
-        cbg.setColor(0xFF111A2E);
-        cbg.setStroke(dp(1), 0x44577BB0);
-        card.setBackground(cbg);
-        card.setPadding(dp(16), dp(16), dp(16), dp(16));
-        card.setOnClickListener(null);
+        LinearLayout card = overlayCard();
 
-        TextView title = new TextView(this);
-        title.setText("АДВЕНТ-КАЛЕНДАРЬ");
-        title.setTextSize(18);
-        title.setLetterSpacing(0.10f);
-        title.setTextColor(0xFFEAF2FF);
-        title.setTypeface(Typeface.create("sans-serif-medium", Typeface.NORMAL));
-        title.setGravity(Gravity.CENTER);
-        card.addView(title);
+        card.addView(overlayHeader("Адвент-календарь", new Runnable() {
+            @Override public void run() { showAdvent(false); }
+        }));
 
         adventCounter = new TextView(this);
-        adventCounter.setTextSize(12.5f);
-        adventCounter.setTextColor(0x99BFD2EA);
+        adventCounter.setTextSize(Ui.T_CAPTION);
+        adventCounter.setTextColor(Theme.DIM);
         adventCounter.setGravity(Gravity.CENTER);
-        adventCounter.setPadding(0, dp(4), 0, dp(14));
+        adventCounter.setPadding(0, dp(8), 0, dp(8));
         card.addView(adventCounter);
 
         ScrollView sc = new ScrollView(this);
@@ -344,8 +517,8 @@ public class NewYearActivity extends Activity {
         int cols = 4;
         // окошки подгоняем под ширину экрана: 4 колонки с зазорами должны влезть
         int scrW = getResources().getDisplayMetrics().widthPixels;
-        int inner = scrW - dp(16) - dp(32) - dp(8);
-        adventCellPx = Math.min(dp(80), Math.max(dp(46), inner / cols - dp(8)));
+        int inner = scrW - dp(Ui.SCREEN_PAD * 2) - dp(32);
+        adventCellPx = Math.min(dp(80), Math.max(dp(Ui.TOUCH), inner / cols - dp(Ui.GAP)));
         LinearLayout row = null;
         for (int day = 1; day <= NewYear.DAYS; day++) {
             if ((day - 1) % cols == 0) {
@@ -363,23 +536,23 @@ public class NewYearActivity extends Activity {
                 ViewGroup.LayoutParams.MATCH_PARENT, gridH));
 
         adventHint = new TextView(this);
-        adventHint.setTextSize(11.5f);
-        adventHint.setTextColor(0x8CBFD2EA);
+        adventHint.setTextSize(Ui.T_CAPTION);
+        adventHint.setTextColor(Theme.MUTED);
         adventHint.setGravity(Gravity.CENTER);
-        adventHint.setPadding(0, dp(12), 0, dp(4));
+        adventHint.setPadding(0, dp(8), 0, dp(4));
         card.addView(adventHint);
 
-        TextView hint = new TextView(this);
-        hint.setText("Нажми на окошко — украшение упадёт в коробку");
-        hint.setTextSize(11);
-        hint.setTextColor(0x66BFD2EA);
-        hint.setGravity(Gravity.CENTER);
-        card.addView(hint);
+        adventTapHint = new TextView(this);
+        adventTapHint.setText("Коснись окошка — украшение упадёт в коробку");
+        adventTapHint.setTextSize(Ui.T_CAPTION);
+        adventTapHint.setTextColor(Theme.MUTED);
+        adventTapHint.setGravity(Gravity.CENTER);
+        card.addView(adventTapHint);
 
         FrameLayout.LayoutParams lp = new FrameLayout.LayoutParams(
                 ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT);
-        lp.leftMargin = dp(10);
-        lp.rightMargin = dp(10);
+        lp.leftMargin = dp(Ui.SCREEN_PAD);
+        lp.rightMargin = dp(Ui.SCREEN_PAD);
         lp.gravity = Gravity.CENTER;
         adventOverlay.addView(card, lp);
         return adventOverlay;
@@ -388,7 +561,8 @@ public class NewYearActivity extends Activity {
     private LinearLayout.LayoutParams cellParams() {
         int s = adventCellPx > 0 ? adventCellPx : dp(70);
         LinearLayout.LayoutParams lp = new LinearLayout.LayoutParams(s, s * 6 / 5);
-        lp.setMargins(dp(4), dp(4), dp(4), dp(4));
+        int m = dp(Ui.GAP / 2);
+        lp.setMargins(m, m, m, m);
         return lp;
     }
 
@@ -412,9 +586,12 @@ public class NewYearActivity extends Activity {
                             Toast.LENGTH_SHORT).show();
                     return;
                 }
-                NewYear.open(game, day);
+                if (!NewYear.open(game, day)) return;
                 game.save(NewYearActivity.this);
-                updateCell(cell, day);
+                // Пропущенные окошки можно открывать все сразу — перерисовываем все ячейки.
+                for (int d = 1; d <= NewYear.DAYS; d++) {
+                    if (adventCells[d] != null) updateCell(adventCells[d], d);
+                }
                 refreshTray();
                 updateAdventCounter();
                 playBell();
@@ -429,34 +606,33 @@ public class NewYearActivity extends Activity {
     private void updateCell(LinearLayout cell, int day) {
         boolean open = NewYear.isOpen(game, day);
         boolean locked = !open && !NewYear.isAvailable(this, day);
-        GradientDrawable bg = new GradientDrawable();
-        bg.setCornerRadius(dp(16));
-        bg.setColor(open ? 0xFF1E3358 : (locked ? 0xFF0E1523 : 0xFF16203A));
-        bg.setStroke(dp(1), open ? 0xFF5C88C8 : (locked ? 0xFF1C2739 : 0xFF2A3A5C));
-        cell.setBackground(bg);
+        cell.setBackground(roundBg(locked ? Theme.SURFACE : (open ? Theme.SURFACE_HI : Theme.CHIP),
+                Ui.R_MEDIUM, locked ? Theme.STROKE : (open ? Theme.STROKE : Theme.ACCENT)));
         cell.removeAllViews();
 
         TextView num = new TextView(this);
         num.setText(String.valueOf(day));
-        num.setTextSize(17);
-        num.setTextColor(open ? 0xFFEAF2FF : (locked ? 0xFF41536F : 0xFF7D8CA8));
+        num.setTextSize(Ui.T_BODY);
+        num.setTypeface(Ui.medium());
+        num.setTextColor(locked ? Theme.MUTED : Theme.TEXT);
         num.setGravity(Gravity.CENTER);
         cell.addView(num);
 
+        String desc;
         if (open) {
             ImageView icon = new ImageView(this);
-            android.graphics.drawable.Drawable d = NewYear.ornamentDrawable(this, NewYear.ornamentForDay(day));
+            int orn = NewYear.ornamentForDay(day);
+            android.graphics.drawable.Drawable d = NewYear.ornamentDrawable(this, orn);
             if (d != null) icon.setImageDrawable(d);
             icon.setScaleType(ImageView.ScaleType.FIT_CENTER);
             cell.addView(icon, new LinearLayout.LayoutParams(dp(42), dp(42)));
+            desc = "День " + day + ", открыт: " + NewYear.NAMES[orn];
         } else if (locked) {
-            TextView snow = new TextView(this);
-            snow.setText("❄");
-            snow.setTextSize(12);
-            snow.setTextColor(0xFF2C3B55);
-            snow.setGravity(Gravity.CENTER);
-            cell.addView(snow);
+            desc = "День " + day + ", откроется " + NewYear.dayLabel(day);
+        } else {
+            desc = "День " + day + ", можно открыть";
         }
+        cell.setContentDescription(desc);
     }
 
     private void updateAdventCounter() {
@@ -467,33 +643,76 @@ public class NewYearActivity extends Activity {
         if (adventHint != null) {
             if (NewYear.datesIgnored(this)) {
                 adventHint.setText("Тест: даты не проверяются, можно открыть все");
-            } else if (NewYear.availableDays() >= NewYear.DAYS) {
-                adventHint.setText("Все окошки открыты — можно выбрать любое");
+            } else if (NewYear.openedCount(game) >= NewYear.DAYS) {
+                adventHint.setText("Все окошки открыты");
             } else if (NewYear.availableDays() <= 0) {
                 adventHint.setText("Адвент начнётся 1 декабря");
             } else {
-                adventHint.setText("Каждый день открывается новое окошко · пропущенные не сгорают");
+                int today = NewYear.todayWindow();
+                boolean todayOpen = today >= 1 && NewYear.isOpen(game, today);
+                boolean missed = NewYear.hasMissed(this, game);
+                if (missed && today >= 1 && !todayOpen) {
+                    adventHint.setText("Можно открыть пропущенные окошки и окошко дня");
+                } else if (missed) {
+                    adventHint.setText("Пропущенные окошки можно открыть все сразу");
+                } else if (today >= 1 && !todayOpen) {
+                    adventHint.setText("Окошко дня ещё не открыто");
+                } else {
+                    adventHint.setText("Сегодня окошко уже открыто. Следующее — завтра");
+                }
             }
+        }
+        if (adventTapHint != null) {
+            boolean canOpen = NewYear.datesIgnored(this)
+                    ? NewYear.openedCount(game) < NewYear.DAYS
+                    : availableUnopened() > 0;
+            adventTapHint.setVisibility(canOpen ? View.VISIBLE : View.GONE);
         }
         if (adventSub != null) {
             adventSub.setText(NewYear.openedCount(game) + "/" + NewYear.DAYS);
+            View parent = (View) adventSub.getParent();
+            if (parent != null) {
+                parent.setContentDescription("Адвент, открыто " + NewYear.openedCount(game)
+                        + " из " + NewYear.DAYS);
+            }
         }
         if (giftSub != null) {
             giftSub.setText(NewYear.giftsOpened(game) + "/" + NewYear.GIFTS);
+            View parent = (View) giftSub.getParent();
+            if (parent != null) {
+                parent.setContentDescription("Подарки, забрано " + NewYear.giftsOpened(game)
+                        + " из " + NewYear.GIFTS);
+            }
         }
     }
 
-    /** Хвост к счётчику: сколько окошек по календарю уже доступно. */
+    /** Хвост к счётчику: сколько окошек ещё можно открыть. */
     private String adventTail() {
-        if (NewYear.datesIgnored(this)) return " · тест: все дни";
-        if (NewYear.availableDays() >= NewYear.DAYS) return " · открыты все";
-        if (NewYear.availableDays() <= 0) return " · ивент ещё не начался";
-        return " · сегодня " + NewYear.todayLabel();
+        if (NewYear.datesIgnored(this)) return ". Тест: все дни";
+        if (NewYear.openedCount(game) >= NewYear.DAYS) return "";
+        int avail = NewYear.availableDays();
+        if (avail <= 0) return ". Событие ещё не началось";
+        int unopened = availableUnopened();
+        if (unopened > 0) return ". Можно открыть ещё " + unopened;
+        // «Сегодня всё открыто, следующее — завтра» уже говорит подсказка ниже:
+        // второй раз в счётчике она только шумит.
+        return "";
+    }
+
+    /** Сколько доступных по дате окошек ещё не открыто. */
+    private int availableUnopened() {
+        int avail = NewYear.availableDays();
+        int n = 0;
+        for (int day = 1; day <= avail; day++) {
+            if (!NewYear.isOpen(game, day)) n++;
+        }
+        return n;
     }
 
     /** Окошки перерисовываем при каждом открытии окна: дата могла смениться в полночь. */
     private void showAdvent(boolean show) {
         adventOverlay.setVisibility(show ? View.VISIBLE : View.GONE);
+        updateChromeA11y();
         if (!show) return;
         for (int day = 1; day <= NewYear.DAYS; day++) {
             if (adventCells[day] != null) updateCell(adventCells[day], day);
@@ -506,36 +725,23 @@ public class NewYearActivity extends Activity {
     /** Окно подарков: восемь коробок, по одной на день января. */
     private View buildGiftsOverlay() {
         giftsOverlay = new FrameLayout(this);
-        giftsOverlay.setBackgroundColor(0xE6060A16);
+        giftsOverlay.setBackgroundColor(scrimColor(230));
         giftsOverlay.setVisibility(View.GONE);
         giftsOverlay.setOnClickListener(new View.OnClickListener() {
             @Override public void onClick(View v) { showGifts(false); }
         });
 
-        LinearLayout card = new LinearLayout(this);
-        card.setOrientation(LinearLayout.VERTICAL);
-        GradientDrawable cbg = new GradientDrawable();
-        cbg.setCornerRadius(dp(28));
-        cbg.setColor(0xFF111A2E);
-        cbg.setStroke(dp(1), 0x44577BB0);
-        card.setBackground(cbg);
-        card.setPadding(dp(16), dp(16), dp(16), dp(16));
-        card.setOnClickListener(null);
+        LinearLayout card = overlayCard();
 
-        TextView title = new TextView(this);
-        title.setText("ПОДАРКИ ПОД ЁЛКОЙ");
-        title.setTextSize(18);
-        title.setLetterSpacing(0.10f);
-        title.setTextColor(0xFFEAF2FF);
-        title.setTypeface(Typeface.create("sans-serif-medium", Typeface.NORMAL));
-        title.setGravity(Gravity.CENTER);
-        card.addView(title);
+        card.addView(overlayHeader("Подарки под ёлкой", new Runnable() {
+            @Override public void run() { showGifts(false); }
+        }));
 
         giftsCounter = new TextView(this);
-        giftsCounter.setTextSize(12.5f);
-        giftsCounter.setTextColor(0x99BFD2EA);
+        giftsCounter.setTextSize(Ui.T_CAPTION);
+        giftsCounter.setTextColor(Theme.DIM);
         giftsCounter.setGravity(Gravity.CENTER);
-        giftsCounter.setPadding(0, dp(4), 0, dp(14));
+        giftsCounter.setPadding(0, dp(8), 0, dp(8));
         card.addView(giftsCounter);
 
         LinearLayout row = null;
@@ -550,17 +756,17 @@ public class NewYearActivity extends Activity {
         }
 
         TextView hint = new TextView(this);
-        hint.setText("По подарку в день с 1 по 8 января · пропущенные не сгорают");
-        hint.setTextSize(11.5f);
-        hint.setTextColor(0x8CBFD2EA);
+        hint.setText("По подарку в день с 1 по 8 января. Пропущенные дни не сгорают");
+        hint.setTextSize(Ui.T_CAPTION);
+        hint.setTextColor(Theme.MUTED);
         hint.setGravity(Gravity.CENTER);
-        hint.setPadding(0, dp(12), 0, dp(4));
+        hint.setPadding(0, dp(8), 0, dp(4));
         card.addView(hint);
 
         FrameLayout.LayoutParams lp = new FrameLayout.LayoutParams(
                 ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT);
-        lp.leftMargin = dp(10);
-        lp.rightMargin = dp(10);
+        lp.leftMargin = dp(Ui.SCREEN_PAD);
+        lp.rightMargin = dp(Ui.SCREEN_PAD);
         lp.gravity = Gravity.CENTER;
         giftsOverlay.addView(card, lp);
         return giftsOverlay;
@@ -589,17 +795,15 @@ public class NewYearActivity extends Activity {
     private void updateGiftCell(LinearLayout cell, int day) {
         boolean open = NewYear.giftOpen(game, day);
         boolean avail = NewYear.isGiftAvailable(this, day);
-        GradientDrawable bg = new GradientDrawable();
-        bg.setCornerRadius(dp(16));
-        bg.setColor(open ? 0xFF1E3358 : (avail ? 0xFF233A61 : 0xFF0E1523));
-        bg.setStroke(dp(1), open ? 0xFF5C88C8 : (avail ? 0xFFE0B96A : 0xFF1C2739));
-        cell.setBackground(bg);
+        cell.setBackground(roundBg(open ? Theme.SURFACE_HI : (avail ? Theme.CHIP : Theme.SURFACE),
+                Ui.R_MEDIUM, open ? Theme.STROKE : (avail ? Theme.ACCENT : Theme.STROKE)));
         cell.removeAllViews();
 
         TextView num = new TextView(this);
         num.setText(String.valueOf(day));
-        num.setTextSize(13);
-        num.setTextColor(avail || open ? 0xFFEAF2FF : 0xFF41536F);
+        num.setTextSize(Ui.T_BODY);
+        num.setTypeface(Ui.medium());
+        num.setTextColor((avail || open) ? Theme.TEXT : Theme.MUTED);
         num.setGravity(Gravity.CENTER);
         cell.addView(num);
 
@@ -610,6 +814,10 @@ public class NewYearActivity extends Activity {
         icon.setScaleType(ImageView.ScaleType.FIT_CENTER);
         if (!avail && !open) icon.setAlpha(0.45f);
         cell.addView(icon, new LinearLayout.LayoutParams(dp(44), dp(44)));
+
+        String state = open ? ", забран" : (avail ? ", можно забрать"
+                : ", откроется " + NewYear.giftLabel(day));
+        cell.setContentDescription("Подарок, " + NewYear.giftLabel(day) + state);
     }
 
     private void refreshGiftViews() {
@@ -619,45 +827,46 @@ public class NewYearActivity extends Activity {
         if (giftsCounter != null) {
             giftsCounter.setText("Забрано " + NewYear.giftsOpened(game) + " из " + NewYear.GIFTS);
         }
-        if (giftSub != null) giftSub.setText(NewYear.giftsOpened(game) + "/" + NewYear.GIFTS);
+        if (giftSub != null) {
+            giftSub.setText(NewYear.giftsOpened(game) + "/" + NewYear.GIFTS);
+            View parent = (View) giftSub.getParent();
+            if (parent != null) {
+                parent.setContentDescription("Подарки, забрано " + NewYear.giftsOpened(game)
+                        + " из " + NewYear.GIFTS);
+            }
+        }
         if (scene != null) scene.invalidate();
     }
 
     private void showGifts(boolean show) {
         if (giftsOverlay == null) return;
         giftsOverlay.setVisibility(show ? View.VISIBLE : View.GONE);
+        updateChromeA11y();
         if (!show) return;
         refreshGiftViews();
         if (giftsCounter != null) {
-            String tail = NewYear.datesIgnored(this) ? " · тест: все дни"
-                    : (NewYear.giftDaysCame() <= 0 ? " · подарки с 1 января" : "");
+            String tail = NewYear.datesIgnored(this) ? ". Тест: все дни"
+                    : (NewYear.giftDaysCame() <= 0 ? ". Подарки с 1 января" : "");
             giftsCounter.setText("Забрано " + NewYear.giftsOpened(game) + " из " + NewYear.GIFTS + tail);
         }
     }
 
-    /** Окно приза: «ДЕНЬ N», картинка, название, пояснение и кнопка «Забрать». */
+    /** Окно приза: «День N», картинка, название, пояснение и кнопка «Забрать». */
     private View buildPrizeOverlay() {
         prizeOverlay = new FrameLayout(this);
-        prizeOverlay.setBackgroundColor(0xE6060A16);
+        prizeOverlay.setBackgroundColor(scrimColor(230));
         prizeOverlay.setVisibility(View.GONE);
         prizeOverlay.setOnClickListener(new View.OnClickListener() {
             @Override public void onClick(View v) { hidePrize(); }
         });
 
-        prizeCard = new LinearLayout(this);
-        prizeCard.setOrientation(LinearLayout.VERTICAL);
-        GradientDrawable cbg = new GradientDrawable();
-        cbg.setCornerRadius(dp(28));
-        cbg.setColor(0xFF111A2E);
-        cbg.setStroke(dp(1), 0x44577BB0);
-        prizeCard.setBackground(cbg);
-        prizeCard.setPadding(dp(16), dp(22), dp(16), dp(18));
-        prizeCard.setOnClickListener(null);
+        prizeCard = overlayCard();
+        prizeCard.setPadding(dp(16), dp(24), dp(16), dp(16));
 
         FrameLayout.LayoutParams lp = new FrameLayout.LayoutParams(
                 ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT);
-        lp.leftMargin = dp(12);
-        lp.rightMargin = dp(12);
+        lp.leftMargin = dp(Ui.SCREEN_PAD);
+        lp.rightMargin = dp(Ui.SCREEN_PAD);
         lp.gravity = Gravity.CENTER;
         prizeOverlay.addView(prizeCard, lp);
         return prizeOverlay;
@@ -665,41 +874,29 @@ public class NewYearActivity extends Activity {
 
     private void hidePrize() {
         if (prizeOverlay != null) prizeOverlay.setVisibility(View.GONE);
+        updateChromeA11y();
     }
 
-    /** Золотая плашка «Итоги года»: появляется в январе под рядом кнопок. */
-    private TextView summaryChip() {
-        TextView chip = new TextView(this);
-        chip.setText("ИТОГИ ГОДА · " + NewYear.seasonYear());
-        chip.setTextSize(13.5f);
-        chip.setLetterSpacing(0.10f);
-        chip.setTypeface(Typeface.create("sans-serif-medium", Typeface.BOLD));
-        chip.setTextColor(0xFF39280C);
-        chip.setGravity(Gravity.CENTER);
-        chip.setSingleLine(true);
-        GradientDrawable bg = new GradientDrawable(GradientDrawable.Orientation.TOP_BOTTOM,
-                new int[]{0xFFF5DFB0, 0xFFE3BE7E});
-        bg.setCornerRadius(dp(18));
-        bg.setStroke(dp(1), 0x88FFF3D2);
-        chip.setBackground(bg);
-        chip.setPadding(dp(14), dp(13), dp(14), dp(13));
-        chip.setOnClickListener(new View.OnClickListener() {
+    /** Главная кнопка «Итоги года»: появляется в январе в нижней панели. */
+    private Button summaryButton() {
+        Button b = Ui.primary(this, "Итоги года за " + NewYear.seasonYear());
+        b.setOnClickListener(new View.OnClickListener() {
             @Override public void onClick(View v) { showSummary(true); }
         });
-        return chip;
+        return b;
     }
 
     /** Окно итогов: открытка с зимней сценой, заголовком и тремя числами за год. */
     private View buildSummaryOverlay() {
         summaryOverlay = new FrameLayout(this);
-        summaryOverlay.setBackgroundColor(0xF2080D1C);
+        summaryOverlay.setBackgroundColor(scrimColor(242));
         summaryOverlay.setVisibility(View.GONE);
 
         summaryImage = new ImageView(this);
         summaryImage.setScaleType(ImageView.ScaleType.FIT_CENTER);
         FrameLayout.LayoutParams ilp = new FrameLayout.LayoutParams(
                 ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT);
-        ilp.bottomMargin = dp(70);
+        ilp.bottomMargin = dp(72);
         summaryOverlay.addView(summaryImage, ilp);
 
         LinearLayout bar = new LinearLayout(this);
@@ -707,42 +904,24 @@ public class NewYearActivity extends Activity {
         FrameLayout.LayoutParams blp = new FrameLayout.LayoutParams(
                 ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT);
         blp.gravity = Gravity.BOTTOM;
-        blp.leftMargin = dp(12);
-        blp.rightMargin = dp(12);
-        blp.bottomMargin = dp(14);
+        blp.leftMargin = dp(Ui.SCREEN_PAD);
+        blp.rightMargin = dp(Ui.SCREEN_PAD);
+        blp.bottomMargin = dp(16);
         summaryOverlay.addView(bar, blp);
 
-        TextView save = summaryAction("В ГАЛЕРЕЮ");
+        Button save = Ui.primary(this, "В галерею");
         save.setOnClickListener(new View.OnClickListener() {
             @Override public void onClick(View v) { saveSummary(); }
         });
         bar.addView(save, summaryActionParams(0));
 
-        TextView close = summaryAction("ЗАКРЫТЬ");
+        Button close = Ui.secondary(this, "Закрыть");
         close.setOnClickListener(new View.OnClickListener() {
             @Override public void onClick(View v) { showSummary(false); }
         });
-        bar.addView(close, summaryActionParams(dp(8)));
+        bar.addView(close, summaryActionParams(dp(Ui.GAP)));
 
         return summaryOverlay;
-    }
-
-    /** Полупрозрачная кнопка внизу окна: «В галерею» и «Закрыть». */
-    private TextView summaryAction(String text) {
-        TextView b = new TextView(this);
-        b.setText(text);
-        b.setTextSize(12);
-        b.setLetterSpacing(0.12f);
-        b.setTextColor(0xFFEAF2FF);
-        b.setTypeface(Typeface.create("sans-serif-medium", Typeface.NORMAL));
-        b.setGravity(Gravity.CENTER);
-        GradientDrawable bg = new GradientDrawable();
-        bg.setCornerRadius(dp(16));
-        bg.setColor(0x33233A61);
-        bg.setStroke(dp(1), 0x44577BB0);
-        b.setBackground(bg);
-        b.setPadding(dp(14), dp(12), dp(14), dp(12));
-        return b;
     }
 
     private LinearLayout.LayoutParams summaryActionParams(int leftMargin) {
@@ -759,14 +938,13 @@ public class NewYearActivity extends Activity {
             if (summaryImage != null) summaryImage.setImageBitmap(summaryBitmap);
         }
         summaryOverlay.setVisibility(show ? View.VISIBLE : View.GONE);
+        updateChromeA11y();
     }
 
     private void saveSummary() {
         if (summaryBitmap == null) return;
         String name = "ШагоСад-Итоги-" + NewYear.seasonYear();
-        boolean ok = Postcard.saveToGallery(this, summaryBitmap, name);
-        Toast.makeText(this, ok ? ("Сохранено: Pictures/Сад/" + name + ".png")
-                : "Не удалось сохранить", Toast.LENGTH_LONG).show();
+        Postcard.saveToGalleryWithToast(this, summaryBitmap, name);
     }
 
     /** Показать окно подарка дня — и из-под ёлки, и из списка подарков. */
@@ -780,10 +958,10 @@ public class NewYearActivity extends Activity {
         prizeCard.removeAllViews();
 
         TextView head = new TextView(this);
-        head.setText("ДЕНЬ " + day);
-        head.setTextSize(13);
-        head.setLetterSpacing(0.22f);
-        head.setTextColor(0x99BFD2EA);
+        head.setText("День " + day);
+        head.setTextSize(22f);
+        head.setTypeface(Ui.medium());
+        head.setTextColor(Theme.MUTED);
         head.setGravity(Gravity.CENTER);
         prizeCard.addView(head);
 
@@ -798,10 +976,10 @@ public class NewYearActivity extends Activity {
         } else {
             TextView big = new TextView(this);
             big.setText("+" + NewYear.giftValue(day));
-            big.setTextSize(56);
-            big.setTextColor(0xFFF6DFA6);
+            big.setTextSize(40f);
+            big.setTextColor(Theme.ACCENT);
             big.setGravity(Gravity.CENTER);
-            big.setTypeface(Typeface.create("sans-serif-medium", Typeface.NORMAL));
+            big.setTypeface(Ui.medium());
             art.addView(big, new FrameLayout.LayoutParams(
                     ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT,
                     Gravity.CENTER));
@@ -809,45 +987,30 @@ public class NewYearActivity extends Activity {
         prizeCard.addView(art, new LinearLayout.LayoutParams(
                 ViewGroup.LayoutParams.MATCH_PARENT, artH));
 
-        TextView name = new TextView(this);
-        name.setText(NewYear.giftTitle(day));
-        name.setTextSize(22);
-        name.setTextColor(0xFFEAF2FF);
-        name.setTypeface(Typeface.create("sans-serif-medium", Typeface.NORMAL));
+        TextView name = Ui.title(this, NewYear.giftTitle(day));
         name.setGravity(Gravity.CENTER);
-        name.setPadding(0, dp(6), 0, dp(8));
+        name.setPadding(0, dp(8), 0, dp(8));
         prizeCard.addView(name);
 
         TextView desc = new TextView(this);
         desc.setText(NewYear.giftText(day));
-        desc.setTextSize(13);
-        desc.setTextColor(0x99BFD2EA);
+        desc.setTextSize(Ui.T_BODY);
+        desc.setTextColor(Theme.DIM);
         desc.setGravity(Gravity.CENTER);
-        desc.setLineSpacing(dp(3), 1f);
-        desc.setPadding(dp(6), 0, dp(6), dp(18));
+        desc.setLineSpacing(dp(2), 1f);
+        desc.setPadding(dp(8), 0, dp(8), dp(24));
         prizeCard.addView(desc);
 
-        TextView btn = new TextView(this);
-        btn.setGravity(Gravity.CENTER);
-        btn.setTextSize(15);
-        btn.setTypeface(Typeface.create("sans-serif-medium", Typeface.NORMAL));
-        btn.setPadding(dp(16), dp(13), dp(16), dp(13));
-        GradientDrawable bb = new GradientDrawable();
-        bb.setCornerRadius(dp(20));
+        Button btn;
         if (open) {
-            btn.setText("Закрыть");
-            btn.setTextColor(0xFFEAF2FF);
-            bb.setColor(0x33202F4A);
+            btn = Ui.secondary(this, "Закрыть");
         } else if (avail) {
-            btn.setText("Забрать");
-            btn.setTextColor(0xFF0B1020);
-            bb.setColor(0xFFF0D48A);
+            btn = Ui.primary(this, "Забрать");
         } else {
-            btn.setText("Ждать " + NewYear.giftLabel(day));
-            btn.setTextColor(0xFF8FA2BE);
-            bb.setColor(0x33202F4A);
+            btn = Ui.secondary(this, "Ждать " + NewYear.giftLabel(day));
+            btn.setTextColor(Theme.MUTED);
+            btn.setEnabled(false);
         }
-        btn.setBackground(bb);
         btn.setOnClickListener(new View.OnClickListener() {
             @Override public void onClick(View v) {
                 if (!NewYear.giftOpen(game, day)
@@ -870,6 +1033,7 @@ public class NewYearActivity extends Activity {
                 ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT));
 
         prizeOverlay.setVisibility(View.VISIBLE);
+        updateChromeA11y();
     }
 
     /** Пересобирает поднос: украшения, которые открыты, но не висят на ёлке. */
@@ -877,41 +1041,192 @@ public class NewYearActivity extends Activity {
         if (tray == null) return;
         tray.removeAllViews();
         List<Integer> free = new ArrayList<>();
+        boolean anyUnlocked = false;
         for (int i = 0; i < NewYear.ORNAMENTS; i++) {
-            if (NewYear.hasOrnament(game, i) && !scene.isPlaced(i)) free.add(i);
+            if (NewYear.hasOrnament(game, i)) {
+                anyUnlocked = true;
+                if (!scene.isPlaced(i)) free.add(i);
+            }
         }
         if (free.isEmpty()) {
-            TextView empty = new TextView(this);
-            empty.setText("Открой окошки адвента — украшения появятся здесь");
-            empty.setTextSize(12);
-            empty.setTextColor(0x99C8D6EC);
-            empty.setPadding(dp(8), dp(12), dp(8), dp(12));
-            tray.addView(empty);
+            if (trayScroll != null) trayScroll.setVisibility(View.GONE);
+            if (trayEmpty != null) {
+                trayEmpty.setVisibility(View.VISIBLE);
+                trayEmpty.setText(anyUnlocked
+                        ? "Все украшения уже на ёлке. Удерживай игрушку на ёлке, чтобы снять её."
+                        : "Открой окошки адвента — украшения появятся здесь");
+            }
+        } else {
+            if (trayScroll != null) trayScroll.setVisibility(View.VISIBLE);
+            if (trayEmpty != null) trayEmpty.setVisibility(View.GONE);
         }
         for (final int orn : free) {
             final ImageView iv = new ImageView(this);
             android.graphics.drawable.Drawable d = NewYear.ornamentDrawable(this, orn);
             if (d != null) iv.setImageDrawable(d);
             iv.setScaleType(ImageView.ScaleType.FIT_CENTER);
-            GradientDrawable slot = new GradientDrawable();
-            slot.setCornerRadius(dp(14));
-            slot.setColor(0xFF16203A);
-            slot.setStroke(dp(1), 0xFF2A3A5C);
-            iv.setBackground(slot);
-            iv.setPadding(dp(6), dp(6), dp(6), dp(6));
+            iv.setBackground(roundBg(Theme.CHIP, Ui.R_MEDIUM, Theme.CHIP_BORDER));
+            iv.setPadding(dp(8), dp(8), dp(8), dp(8));
             LinearLayout.LayoutParams lp = new LinearLayout.LayoutParams(dp(60), dp(60));
-            lp.setMargins(dp(3), dp(3), dp(3), dp(3));
+            int m = dp(Ui.GAP / 2);
+            lp.setMargins(m, m, m, m);
             iv.setTag(orn);
+            // D-34: у игрушки есть доступное действие — повесить её сразу,
+            // без перетаскивания; TalkBack вызывает onClick, а не onTouch.
+            iv.setContentDescription("Повесить украшение: " + NewYear.NAMES[orn]);
+            iv.setClickable(true);
+            iv.setFocusable(true);
             iv.setOnClickListener(new View.OnClickListener() {
-                @Override public void onClick(View v) {
-                    scene.beginBoxDrag(orn, 0.5f, 0.42f);
-                    scene.endBoxDrag();
-                    refreshTray();
-                }
+                @Override public void onClick(View v) { hangOrnamentFromTray(orn); }
             });
+            bindOrnamentDrag(iv, orn);
             tray.addView(iv, lp);
         }
         updateAdventCounter();
+    }
+
+    /** Повесить игрушку из коробки сразу — обычный тап и действие TalkBack. */
+    private void hangOrnamentFromTray(int orn) {
+        if (scene == null) return;
+        scene.beginBoxDrag(orn, 0.5f, 0.42f);
+        scene.endBoxDrag();
+        game.save(this);
+        playBell();
+        refreshTray();
+    }
+
+    /**
+     * Игрушка в коробке: тап вешает её сразу, а зажал и потянул — игрушка едет за пальцем
+     * и остаётся там, где отпустил. Отпустил над коробкой — возвращается на место.
+     */
+    private void bindOrnamentDrag(final ImageView iv, final int orn) {
+        iv.setOnTouchListener(new View.OnTouchListener() {
+            @Override public boolean onTouch(View v, MotionEvent e) {
+                switch (e.getActionMasked()) {
+                    case MotionEvent.ACTION_DOWN: {
+                        trayDragOrn = orn;
+                        trayDragging = false;
+                        trayDownRawX = e.getRawX();
+                        trayDownRawY = e.getRawY();
+                        // Пока ведём игрушку, ни коробка, ни её прокрутка не должны
+                        // забирать жест: иначе вместо переноса получился бы тап.
+                        disallowIntercept(v);
+                        return true;
+                    }
+                    case MotionEvent.ACTION_MOVE: {
+                        if (trayDragOrn != orn) return false;
+                        if (!trayDragging) {
+                            float dx = e.getRawX() - trayDownRawX;
+                            float dy = e.getRawY() - trayDownRawY;
+                            if (dx * dx + dy * dy < (float) dp(9) * dp(9)) return true;
+                            trayDragging = true;
+                            startTrayDrag(orn, e.getRawX(), e.getRawY());
+                            // коробку приглушаем, чтобы ёлка была видна целиком
+                            if (trayHolder != null) trayHolder.setAlpha(0.3f);
+                            if (trayScrim != null) trayScrim.setAlpha(0.12f);
+                        }
+                        moveTrayDrag(e.getRawX(), e.getRawY());
+                        return true;
+                    }
+                    case MotionEvent.ACTION_CANCEL: {
+                        allowIntercept(v);
+                        restoreTrayAlpha();
+                        boolean was = trayDragging;
+                        trayDragging = false;
+                        trayDragOrn = -1;
+                        // жест отменили — игрушку не вешаем, она остаётся в коробке
+                        if (was) {
+                            scene.cancelBoxDrag();
+                            refreshTray();
+                        }
+                        return true;
+                    }
+                    case MotionEvent.ACTION_UP: {
+                        allowIntercept(v);
+                        restoreTrayAlpha();
+                        boolean was = trayDragging;
+                        trayDragging = false;
+                        trayDragOrn = -1;
+                        if (was) {
+                            finishTrayDrag(e.getRawX(), e.getRawY());
+                        } else {
+                            // обычный тап: игрушка сразу встаёт на ёлку
+                            hangOrnamentFromTray(orn);
+                        }
+                        return true;
+                    }
+                }
+                return false;
+            }
+        });
+    }
+
+    /** Запрещаем всем родителям коробки перехватывать жесты, пока тянем игрушку. */
+    private void disallowIntercept(View v) {
+        ViewGroup p = (ViewGroup) v.getParent();
+        while (p != null) {
+            p.requestDisallowInterceptTouchEvent(true);
+            android.view.ViewParent up = p.getParent();
+            p = up instanceof ViewGroup ? (ViewGroup) up : null;
+        }
+    }
+
+    /** Возвращаем перехват жестов прокрутке коробки, когда игрушку отпустили. */
+    private void allowIntercept(View v) {
+        ViewGroup p = (ViewGroup) v.getParent();
+        while (p != null) {
+            p.requestDisallowInterceptTouchEvent(false);
+            android.view.ViewParent up = p.getParent();
+            p = up instanceof ViewGroup ? (ViewGroup) up : null;
+        }
+    }
+
+    private void restoreTrayAlpha() {
+        if (trayHolder != null) trayHolder.setAlpha(1f);
+        if (trayScrim != null) trayScrim.setAlpha(1f);
+    }
+
+    /** Координаты пальца в долях сцены: сцена и коробка лежат в одном окне поверх экрана. */
+    private float sceneShareX(float rawX) {
+        int[] loc = new int[2];
+        scene.getLocationOnScreen(loc);
+        float w = scene.getWidth() <= 0 ? 1f : scene.getWidth();
+        return (rawX - loc[0]) / w;
+    }
+
+    private float sceneShareY(float rawY) {
+        int[] loc = new int[2];
+        scene.getLocationOnScreen(loc);
+        float h = scene.getHeight() <= 0 ? 1f : scene.getHeight();
+        return (rawY - loc[1]) / h;
+    }
+
+    private void startTrayDrag(int orn, float rawX, float rawY) {
+        scene.beginBoxDrag(orn, sceneShareX(rawX), sceneShareY(rawY));
+    }
+
+    private void moveTrayDrag(float rawX, float rawY) {
+        scene.moveBoxDrag(sceneShareX(rawX), sceneShareY(rawY));
+    }
+
+    /** Отпустили: на ёлке — вешаем, над самой коробкой — игрушка возвращается. */
+    private void finishTrayDrag(float rawX, float rawY) {
+        if (isOverTray(rawY)) {
+            scene.cancelBoxDrag();
+        } else {
+            scene.endBoxDrag();
+            game.save(this);
+            playBell();
+        }
+        refreshTray();
+    }
+
+    /** Палец отпущен над коробкой — значит, игрушку не понесли на ёлку. */
+    private boolean isOverTray(float rawY) {
+        if (trayHolder == null || trayHolder.getHeight() <= 0) return false;
+        int[] loc = new int[2];
+        trayHolder.getLocationOnScreen(loc);
+        return rawY >= loc[1];
     }
 
     /** Собирает открытку с ёлкой игрока: превью, сохранение флага и кнопка «в галерею». */
@@ -932,31 +1247,55 @@ public class NewYearActivity extends Activity {
                 ViewGroup.LayoutParams.MATCH_PARENT, h));
 
         TextView caption = new TextView(this);
-        caption.setText("Открытка в коллекции · «ИЗ ИВЕНТОВ»");
-        caption.setTextColor(0xFFEAF2FF);
-        caption.setTextSize(13);
+        caption.setText("Открытка в коллекции · «Из событий»");
+        caption.setTextColor(Theme.TEXT);
+        caption.setTextSize(Ui.T_CAPTION);
         caption.setGravity(Gravity.CENTER);
         caption.setPadding(0, dp(8), 0, 0);
         box.addView(caption);
 
-        new android.app.AlertDialog.Builder(this)
+        Ui.dialog(this)
                 .setTitle("Ёлка-" + (NewYear.seasonYear() + 1))
                 .setView(box)
-                .setPositiveButton("Сохранить в галерею", new android.content.DialogInterface.OnClickListener() {
+                .setPositiveButton("В галерею", new android.content.DialogInterface.OnClickListener() {
                     @Override public void onClick(android.content.DialogInterface d, int w) {
-                        boolean ok = Postcard.saveToGallery(NewYearActivity.this, bmp, ("ШагоСад-Ёлка-" + (NewYear.seasonYear() + 1)));
-                        Toast.makeText(NewYearActivity.this,
-                                ok ? ("Сохранено: Pictures/Сад/ШагоСад-Ёлка-" + (NewYear.seasonYear() + 1) + ".png") : "Не удалось сохранить",
-                                Toast.LENGTH_LONG).show();
+                        Postcard.saveToGalleryWithToast(NewYearActivity.this, bmp,
+                                "ШагоСад-Ёлка-" + (NewYear.seasonYear() + 1));
                     }
                 })
                 .setNegativeButton("Закрыть", null)
                 .show();
     }
+    @Override protected void onActivityResult(int req, int res, Intent data) {
+        super.onActivityResult(req, res, data);
+        Postcard.onSaveResult(this, req, res, data);
+    }
+
     private void playBell() {
         if (sounds != null && bellSound > 0) {
             sounds.play(bellSound, 0.85f, 0.85f, 1, 0, 1f);
         }
+    }
+
+    /** Системная «назад»: сначала закрываем открытое окно, только потом выходим с ёлки. */
+    @Override
+    public void onBackPressed() {
+        if (prizeOverlay != null && prizeOverlay.getVisibility() == View.VISIBLE) { hidePrize(); return; }
+        if (summaryOverlay != null && summaryOverlay.getVisibility() == View.VISIBLE) { showSummary(false); return; }
+        if (adventOverlay != null && adventOverlay.getVisibility() == View.VISIBLE) { showAdvent(false); return; }
+        if (giftsOverlay != null && giftsOverlay.getVisibility() == View.VISIBLE) { showGifts(false); return; }
+        if (trayLayer != null && trayLayer.getVisibility() == View.VISIBLE) { hideTray(); return; }
+        super.onBackPressed();
+    }
+
+    /**
+     * Уходя с ёлки (в том числе в фон), сохраняем раскладку: иначе игрушки,
+     * добавленные перетаскиванием из коробки, остались бы только в памяти.
+     */
+    @Override
+    protected void onPause() {
+        if (game != null) game.save(this);
+        super.onPause();
     }
 
     @Override
@@ -968,16 +1307,6 @@ public class NewYearActivity extends Activity {
         super.onDestroy();
     }
 
-    /** Временная отладка: пишем в файл, потому что logcat на телефоне скрыт. */
-    private void dbg(String s) {
-        try {
-            java.io.File f = new java.io.File(getExternalFilesDir(null), "dbg.txt");
-            java.io.FileWriter w = new java.io.FileWriter(f, true);
-            w.write(new java.text.SimpleDateFormat("HH:mm:ss.SSS", java.util.Locale.US)
-                    .format(new java.util.Date()) + " " + s + "\n");
-            w.close();
-        } catch (Exception ignored) { }
-    }
     private int dp(float v) {
         return Math.round(v * getResources().getDisplayMetrics().density);
     }
@@ -1180,6 +1509,25 @@ public class NewYearActivity extends Activity {
             }
             dragIndex = -1;
             savePlaced();
+            // пишем сразу: коллекция и открытка читают раскладку из файла
+            game.save(NewYearActivity.this);
+            invalidate();
+        }
+
+        /** Ведём игрушку из коробки за пальцем, пока её не отпустили. */
+        void moveBoxDrag(float nx, float ny) {
+            if (dragIndex < 0 || dragIndex >= placed.size()) return;
+            Placed p = placed.get(dragIndex);
+            p.nx = clamp(nx, 0.02f, 0.98f);
+            p.ny = clamp(ny, 0.03f, 0.98f);
+            invalidate();
+        }
+
+        /** Игрушку не донесли до ёлки — убираем её со сцены, в коробке она осталась. */
+        void cancelBoxDrag() {
+            if (dragIndex < 0 || dragIndex >= placed.size()) return;
+            placed.remove(dragIndex);
+            dragIndex = -1;
             invalidate();
         }
 

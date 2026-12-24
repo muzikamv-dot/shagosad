@@ -177,7 +177,9 @@ final class Steps {
                     long raw = Math.round(Double.parseDouble(p[2]));
                     long dayKey = p.length >= 4 ? Long.parseLong(p[3]) : 0L;
                     long offset = p.length >= 5 ? Long.parseLong(p[4]) : 0L;
-                    out.add(new long[]{wall, elapsed, raw, dayKey, offset});
+                    // Шестое поле — метка якоря полуночи (1), у обычных замеров её нет.
+                    long flag = p.length >= 6 ? Long.parseLong(p[5]) : 0L;
+                    out.add(new long[]{wall, elapsed, raw, dayKey, offset, flag});
                 } catch (NumberFormatException ignored) { }
             }
         } catch (Exception ignored) {
@@ -188,12 +190,24 @@ final class Steps {
     }
 
     /** Полностью стереть журнал: при сбросе прогресса график не должен оставаться. */
-    static void clearJournal(Context ctx) {
+    static synchronized void clearJournal(Context ctx) {
         File f = new File(ctx.getFilesDir(), FILE);
         if (f.exists()) f.delete();
+        // Полный сброс: убираем и закреплённые дневные итоги hist_*, и служебные
+        // метки журнала, иначе старые дни вернутся в график и уйдут в рейтинг.
+        SharedPreferences.Editor e = prefs(ctx).edit();
+        for (String k : prefs(ctx).getAll().keySet()) {
+            if (k.startsWith(KEY_HIST)) e.remove(k);
+        }
+        e.remove(KEY_HIST_DAY).remove(KEY_LAST_DAY).remove(KEY_CLOCK_NOTE)
+                .remove(KEY_GOAL_DAY).remove("last_step_sync").remove("last_unlock_sync")
+                .remove("last_midnight_sync").remove("last_midnight_attempt")
+                .remove("last_midnight_anchor").remove("last_midnight_anchor_raw")
+                .remove("last_midnight_anchor_night")
+                .remove("last_midnight_backup_1").remove("last_midnight_backup_2")
+                .remove("last_midnight_backup_3");
         // метка датчика обнуляется: следующее чтение станет новой точкой отсчёта
-        prefs(ctx).edit()
-                .putLong(KEY_LAST_ELAPSED, 0)
+        e.putLong(KEY_LAST_ELAPSED, 0)
                 .putInt(KEY_STEPS, 0)
                 .putString(KEY_DAY, today())
                 .apply();
@@ -244,6 +258,7 @@ final class Steps {
                 // пересчитывается по текущему поясу, история не «переезжает»
                 sb.append('|').append(e[3]).append('|').append(e[4]);
             }
+            if (e.length >= 6 && e[5] != 0) sb.append('|').append(e[5]);
             sb.append('\n');
             bucketKept++;
         }
@@ -304,7 +319,50 @@ final class Steps {
 
     /** То же, но пачкой: буфер датчика может принести сотни замеров за один сеанс. */
     static synchronized int addAll(Context ctx, List<long[]> fresh) {
+        return addAll(ctx, fresh, false);
+    }
+
+    /**
+     * Якорный замер границы суток (полночь).
+     *
+     * Его нельзя отбросить как «повтор» только потому, что счётчик не изменился:
+     * отметка «в 00:00:00 шагов столько же, сколько вечером» и есть доказательство,
+     * что ночной прирост начался уже после полуночи. Поэтому якорь пишется
+     * всегда, даже если его значение совпадает с предыдущим замером.
+     */
+    static synchronized boolean addAnchor(Context ctx, long wall, long elapsedNanos, long raw) {
+        // Якорь закрывает прошлый день только у самой границы суток. Страховочные
+        // замеры 00:01–00:15 и запоздавший будильник уже содержат сегодняшние шаги:
+        // их пишем как обычную точку, а не как полуночный якорь.
+        boolean boundary = isBoundaryAnchor(wall);
+        return addAll(ctx, Collections.singletonList(new long[]{wall, elapsedNanos, raw}), boundary) > 0;
+    }
+
+    /** Допустимое опоздание замера у полуночи: основной будильник стоит на 00:00:05. */
+    static final long ANCHOR_WINDOW_MS = 30_000L;
+
+    /** Начало суток для настенных миллисекунд. */
+    static long startOfDay(long wall) {
+        Calendar c = Calendar.getInstance();
+        c.setTimeInMillis(wall);
+        c.set(Calendar.HOUR_OF_DAY, 0);
+        c.set(Calendar.MINUTE, 0);
+        c.set(Calendar.SECOND, 0);
+        c.set(Calendar.MILLISECOND, 0);
+        return c.getTimeInMillis();
+    }
+
+    /** Это показание снято в первые секунды после полуночи, а не днём? */
+    static boolean isBoundaryAnchor(long wall) {
+        long sinceMidnight = wall - startOfDay(wall);
+        return sinceMidnight >= 0 && sinceMidnight <= ANCHOR_WINDOW_MS;
+    }
+
+    private static synchronized int addAll(Context ctx, List<long[]> fresh, boolean anchor) {
         if (fresh == null || fresh.isEmpty()) return 0;
+        // Без согласия шаги не собираем и в журнал не пишем, даже если какой-то
+        // фоновый вызов успел начаться до отзыва.
+        if (!ConsentActivity.agreed(ctx)) return 0;
 
         List<long[]> list = load(ctx);
         int saved = 0;
@@ -313,23 +371,32 @@ final class Steps {
         for (long[] n : fresh) {
             if (n == null) continue;
 
-            // повтор уже записанного замера — буфер может прислать его снова
-            boolean dup = false;
-            int from = Math.max(0, list.size() - 80);
-            for (int i = from; i < list.size(); i++) {
-                long[] e = list.get(i);
-                if (Math.abs(e[1] - n[1]) < 1000000000L && Math.abs(e[0] - n[0]) < 2000L) {
-                    dup = true;
-                    break;
+            // повтор уже записанного замера — буфер может прислать его снова.
+            // Якорь полуночи не отбрасываем: у него та же роль, даже если raw не вырос.
+            if (!anchor) {
+                boolean dup = false;
+                int from = Math.max(0, list.size() - 80);
+                for (int i = from; i < list.size(); i++) {
+                    long[] e = list.get(i);
+                    if (Math.abs(e[1] - n[1]) < 1000000000L && Math.abs(e[0] - n[0]) < 2000L) {
+                        dup = true;
+                        break;
+                    }
                 }
+                if (dup) continue;
             }
-            if (dup) continue;
 
             // порядок — по «настенным» часам: только он не путается после
             // перезагрузки телефона, когда метка датчика начинается с нуля
             if (n.length < 5) {
                 // дата и смещение пояса фиксируются здесь, при записи
                 n = new long[]{n[0], n[1], n[2], dayToKey(dayOf(n[0])), zoneOffset(n[0])};
+            }
+            if (anchor) {
+                // Метка якоря: по ней dailyFrom понимает, что прирост до этой точки
+                // сделан до полуночи и целиком принадлежит прошлому дню.
+                n = java.util.Arrays.copyOf(n, Math.max(6, n.length));
+                n[5] = 1L;
             }
             int pos = list.size();
             while (pos > 0 && list.get(pos - 1)[0] > n[0]) pos--;
@@ -378,6 +445,18 @@ final class Steps {
 
             if (t2 <= t1 || dayA.equals(dayB)) {
                 add(days, dayB, (int) delta);
+                continue;
+            }
+
+            // Якорь полуночи (замер в 00:00:00.5) закрывает прошлый день: всё, что
+            // счётчик прибавил с прошлого замера до якоря, сделано до полуночи —
+            // даже если прошлый замер был утром или днём. Без этой ветки вечерние
+            // шаги после утреннего замера могло унести в следующий день.
+            // Старые версии помечали якорем и страховки 00:01–00:15; такие метки
+            // из прошлых журналов тоже считаем обычными точками (проверяем время).
+            boolean anchorB = b.length >= 6 && b[5] == 1L && isBoundaryAnchor(t2);
+            if (anchorB) {
+                add(days, dayA, (int) delta);
                 continue;
             }
 

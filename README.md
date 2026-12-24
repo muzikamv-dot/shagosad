@@ -105,15 +105,16 @@ Android при установке спросит разрешение на ус�
 в начале `build.ps1`, подставьте свои.
 
 ```powershell
-pwsh -File build.ps1                         # собрать APK для GitHub (с проверкой обновлений)
-pwsh -File build.ps1 -Install                # собрать и поставить на телефон по USB
+pwsh -File build.ps1                         # собрать APK без установки
+pwsh -File build.ps1 -Install -OnCombat      # собрать и поставить на HONOR (только после прямого «да» владельца)
 pwsh -File build.ps1 -FreshRes               # пересобрать все ресурсы
-pwsh -File build.ps1 -Store -Out out-store   # собрать версию для магазина (без обновлялки)
-pwsh -File build.ps1 -Install -NoPhone       # выгрузить в папку телефона, но не ставить
+pwsh -File build.ps1 -Store -Out out-store   # собрать версию для магазина (без обновлялки; скрытое меню разработчика остаётся)
+pwsh -File build.ps1 -Install -OnCombat -NoPhone  # выгрузить в папку HONOR, но не устанавливать
 ```
 
-Подпись: ключа в репозитории нет. Пароль берётся из переменной `STEP_KS_PASS` или
-из локального `secrets.local.ps1` (он в `.gitignore`). Чужой ключ сборка не примет —
+Подпись: ключа и пароля в репозитории нет. Пароль берётся из переменной `STEP_KS_PASS` или
+из локального файла `C:\Godot\_secrets\stepkey.pass` вне проекта; apksigner получает его через `env:`.
+Чужой ключ сборка не примет —
 сверяет отпечаток сертификата с установленным APK.
 
 ## Документация

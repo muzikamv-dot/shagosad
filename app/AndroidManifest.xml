@@ -1,8 +1,8 @@
-﻿<?xml version="1.0" encoding="utf-8"?>
+<?xml version="1.0" encoding="utf-8"?>
 <manifest xmlns:android="http://schemas.android.com/apk/res/android"
     package="com.dsh.stepcounter"
-    android:versionCode="337"
-    android:versionName="11.153">
+android:versionCode="383"
+android:versionName="11.199">
 
     <!-- РґРѕСЃС‚СѓРї Рє СЃС‡С‘С‚С‡РёРєСѓ С€Р°РіРѕРІ -->
     <uses-permission android:name="android.permission.ACTIVITY_RECOGNITION" />
@@ -23,6 +23,8 @@
     <uses-permission android:name="android.permission.WRITE_EXTERNAL_STORAGE"
         android:maxSdkVersion="28" />
     <uses-permission android:name="android.permission.SCHEDULE_EXACT_ALARM" />
+    <!-- short wakelock only while reading the sensor and during the night watch -->
+    <uses-permission android:name="android.permission.WAKE_LOCK" />
 
     <!-- РёСЃРєР»СЋС‡РµРЅРёРµ РёР· РѕРїС‚РёРјРёР·Р°С†РёРё Р±Р°С‚Р°СЂРµРё Р±РѕР»СЊС€Рµ РЅРµ Р·Р°РїСЂР°С€РёРІР°РµРј:
          Play Protect РїСЂРёРЅРёРјР°Р» СЌС‚Рѕ Р·Р° РїРѕРґРѕР·СЂРёС‚РµР»СЊРЅРѕРµ РїРѕРІРµРґРµРЅРёРµ.
@@ -56,100 +58,125 @@
             android:name=".AchievementActivity"
             android:exported="false"
             android:screenOrientation="portrait"
-            android:label="Р”РѕСЃС‚РёР¶РµРЅРёРµ"
+            android:label="Достижение"
+            android:theme="@android:style/Theme.Material.NoActionBar" />
+
+        <activity
+            android:name=".TankActivity"
+            android:exported="false"
+            android:screenOrientation="portrait"
+            android:label="Танки" />
+
+        <activity
+            android:name=".TankRewardActivity"
+            android:exported="false"
+            android:screenOrientation="portrait"
+            android:label="Награда" />
+
+        <activity
+            android:name=".SeasonMatchActivity"
+            android:exported="false"
+            android:screenOrientation="portrait"
+            android:configChanges="orientation|screenSize|smallestScreenSize|screenLayout|keyboardHidden|density|keyboard|navigation|uiMode"
+            android:label="Стражи сезонов"
             android:theme="@android:style/Theme.Material.NoActionBar" />
 
         <activity
             android:name=".NewYearActivity"
             android:exported="false"
             android:screenOrientation="portrait"
-            android:label="РЃР»РєР°" />
+            android:label="Ёлка" />
 
         <activity
             android:name=".ShopActivity"
             android:exported="false"
             android:screenOrientation="portrait"
-            android:label="РњР°РіР°Р·РёРЅ"
+            android:label="Магазин"
             android:theme="@android:style/Theme.Material.NoActionBar" />
 
         <activity
             android:name=".OnboardingActivity"
             android:exported="false"
             android:screenOrientation="portrait"
-            android:label="РЎР°Рґ С€Р°РіРѕРІ"
+            android:label="Сад шагов"
             android:theme="@android:style/Theme.Material.NoActionBar" />
 
         <activity
             android:name=".AchievementsActivity"
             android:exported="false"
             android:screenOrientation="portrait"
-            android:label="Р”РѕСЃС‚РёР¶РµРЅРёСЏ" />
+            android:label="Достижения" />
 
         <activity
             android:name=".StatsActivity"
             android:exported="false"
             android:screenOrientation="portrait"
-            android:label="РЎС‚Р°С‚РёСЃС‚РёРєР°"
+            android:label="Статистика"
             android:theme="@android:style/Theme.Material.NoActionBar" />
 
         <activity
             android:name=".DiagnosticsActivity"
             android:exported="false"
             android:screenOrientation="portrait"
-            android:label="Р”РёР°РіРЅРѕСЃС‚РёРєР°" />
+            android:label="Диагностика" />
 
         <activity
             android:name=".ChangelogActivity"
             android:exported="false"
             android:screenOrientation="portrait"
-            android:label="РСЃС‚РѕСЂРёСЏ" />
+            android:label="История" />
 
         <activity
             android:name=".CollectionActivity"
             android:exported="false"
             android:screenOrientation="portrait"
-            android:label="РљРѕР»Р»РµРєС†РёСЏ" />
+            android:label="Коллекция" />
 
         <activity
-            android:name=".InventoryActivity"
+            android:name=".BagActivity"
             android:exported="false"
             android:screenOrientation="portrait"
-            android:label="РРЅРІРµРЅС‚Р°СЂСЊ" />
+            android:label="Сумка" />
 
         <activity
             android:name=".FriendsActivity"
             android:exported="false"
             android:screenOrientation="portrait"
-            android:label="Р”СЂСѓР·СЊСЏ" />
+            android:label="Друзья" />
 
         <activity
             android:name=".PrivacyActivity"
             android:exported="false"
             android:screenOrientation="portrait"
-            android:label="РљРѕРЅС„РёРґРµРЅС†РёР°Р»СЊРЅРѕСЃС‚СЊ" />
+            android:label="Конфиденциальность" />
 
         <activity
             android:name=".RankingActivity"
             android:exported="false"
             android:screenOrientation="portrait"
-            android:label="Р РµР№С‚РёРЅРіРё" />
+            android:label="Рейтинги" />
 
         <activity
             android:name=".GalleryActivity"
             android:exported="false"
             android:screenOrientation="portrait"
-            android:label="Р“РµСЂР±Р°СЂРёР№"
+            android:label="Гербарий"
             android:theme="@android:style/Theme.Material.NoActionBar" />
 
         <activity
             android:name=".SettingsActivity"
             android:exported="false"
             android:screenOrientation="portrait"
-            android:label="РќР°СЃС‚СЂРѕР№РєРё"
+            android:label="Настройки"
             android:theme="@android:style/Theme.Material.NoActionBar" />
 
         <service
             android:name=".StepService"
+            android:exported="false"
+            android:foregroundServiceType="health" />
+
+        <service
+            android:name=".NightWatchService"
             android:exported="false"
             android:foregroundServiceType="health" />
 
@@ -172,6 +199,10 @@
 
         <receiver
             android:name=".MidnightReceiver"
+            android:exported="false" />
+
+        <receiver
+            android:name=".NightWatchReceiver"
             android:exported="false" />
 
         <receiver

@@ -25,6 +25,7 @@ public class UnlockReceiver extends BroadcastReceiver {
         if (intent == null || !Intent.ACTION_USER_PRESENT.equals(intent.getAction())) return;
 
         Context app = context.getApplicationContext();
+        if (!ConsentActivity.agreed(app)) return;
         long now = System.currentTimeMillis();
         long last = Steps.prefs(app).getLong("last_unlock_sync", 0L);
         if (now - last < MIN_GAP_MS) return;

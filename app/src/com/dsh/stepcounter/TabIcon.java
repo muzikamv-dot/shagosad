@@ -15,7 +15,7 @@ import android.view.View;
  */
 public class TabIcon extends View {
 
-    public static final int STEPS = 0, GARDEN = 1, QUESTS = 2, PROFILE = 3, STAR = 4;
+    public static final int STEPS = 0, GARDEN = 1, QUESTS = 2, PROFILE = 3, STAR = 4, TANK = 5;
 
     private final Paint p = new Paint(Paint.ANTI_ALIAS_FLAG);
     private final Paint s = new Paint(Paint.ANTI_ALIAS_FLAG);
@@ -90,7 +90,7 @@ public class TabIcon extends View {
             c.drawCircle(cx, top + S * 0.24f, S * 0.24f, s);
             r.set(cx - S * 0.38f, cy + S * 0.04f, cx + S * 0.38f, cy + S * 0.80f);
             c.drawArc(r, 180f, 180f, false, s);
-        } else {
+        } else if (type == STAR) {
             // звезда
             float outer = S * 0.52f, inner = S * 0.23f;
             path.reset();
@@ -103,6 +103,14 @@ public class TabIcon extends View {
             }
             path.close();
             c.drawPath(path, p);
+        } else {
+            // танк: корпус, башня, ствол и гусеницы
+            r.set(cx - S * 0.44f, cy - S * 0.06f, cx + S * 0.44f, cy + S * 0.30f);
+            c.drawRoundRect(r, S * 0.08f, S * 0.08f, p);
+            r.set(cx - S * 0.20f, cy - S * 0.30f, cx + S * 0.20f, cy + S * 0.00f);
+            c.drawRoundRect(r, S * 0.10f, S * 0.10f, p);
+            c.drawLine(cx, cy - S * 0.14f, cx + S * 0.58f, cy - S * 0.14f, s);
+            c.drawLine(cx - S * 0.34f, cy + S * 0.34f, cx + S * 0.34f, cy + S * 0.34f, s);
         }
     }
 }

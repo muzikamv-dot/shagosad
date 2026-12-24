@@ -167,7 +167,7 @@ public final class Achievements {
         add("watered_100", "100 поливов", "Полить растение 100 раз", 100, Metric.WATERED, 0xFF34D399);
         add("watered_200", "200 поливов", "Полить растение 200 раз", 200, Metric.WATERED, 0xFFF4D58D);
         add("watered_500", "500 поливов", "Полить растение 500 раз", 500, Metric.WATERED, 0xFF7FD1AE);
-        add("watered_1000", "1000 поливов", "Полить растение 1000 раз", 1000, Metric.WATERED, 0xFF34D399);
+        add("watered_1000", "1 000 поливов", "Полить растение 1 000 раз", 1000, Metric.WATERED, 0xFF34D399);
         add("best_25k", "День на 25 000", "25 000 шагов за день", 25000, Metric.BEST_DAY, 0xFFF4D58D);
         add("best_30k", "День на 30 000", "30 000 шагов за день", 30000, Metric.BEST_DAY, 0xFF7FD1AE);
         add("best_40k", "День на 40 000", "40 000 шагов за день", 40000, Metric.BEST_DAY, 0xFF34D399);

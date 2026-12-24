@@ -27,8 +27,8 @@ public final class Theme {
     public static final int T_LIGHT = 4;
     public static final int T_OLED = 5;
     public static final int T_NEWYEAR = 6;
-    public static final String[] NAMES = {"Ночной сад", "Обсидиан", "Лаванда", "Кавай",
-            "Светлая", "OLED", "Новогодняя"};
+    public static final String[] NAMES = {"Ночной сад", "Обсидиан", "Лаванда", "Нежная",
+            "Светлая", "Чёрная (OLED)", "Новогодняя"};
     private static final String PREFS = "ui";
     private static final String KEY = "theme";
 
@@ -43,6 +43,15 @@ public final class Theme {
     public static int CHIP, CHIP_BORDER, ACTION_OFF, SOIL_EDGE, GLOW;
     /** Цвет текста на акцентной кнопке: на мяте — тёмный, на белом — почти чёрный. */
     public static int ON_ACCENT;
+
+    // Семантические токены (D-01): роли, по которым строится UI.
+    // BACKGROUND — фон экрана (BG_TOP), SURFACE_VARIANT — приподнятая поверхность
+    // (SURFACE_HI), TEXT_SECONDARY — второстепенный текст (DIM).
+    public static int DANGER, SUCCESS, WARNING;
+    public static int BACKGROUND, SURFACE_VARIANT, TEXT_SECONDARY;
+    /** Затемнение поверх арта (афиши, подложки) и тёплый текст на афише — не тема, а арт-слой. */
+    public static final int SCRIM = 0x99000000;
+    public static final int ART_GOLD = 0xFFFFE9B0;
 
     // Страховка: даже если какая-то Activity обратится к палитре до Theme.load,
     // цвета не останутся нулевыми (иначе получается пустой серый экран).
@@ -78,6 +87,9 @@ public final class Theme {
             case T_NEWYEAR: newYear(); break;
             default: nightGarden(); break;
         }
+        BACKGROUND = BG_TOP;
+        SURFACE_VARIANT = SURFACE_HI;
+        TEXT_SECONDARY = DIM;
     }
 
     /** Светлая ли тема — от этого зависит цвет иконок в системной строке. */
@@ -105,8 +117,11 @@ public final class Theme {
 
         TEXT = 0xFFF6FBF8;
         DIM = 0xFFCBDCD5;
-        MUTED = 0xFF93AFA4;
-        FAINT = 0xFF6E8A80;
+        MUTED = 0xFFA8C4B9;
+        FAINT = 0xFF93AEA3;
+        DANGER = 0xFFFF9A8A;
+        SUCCESS = 0xFF6FE7B7;
+        WARNING = 0xFFFFD98E;
 
         ACCENT = 0xFF6FE7B7;
         ACCENT_SOFT = 0xFF8FF0C6;
@@ -146,8 +161,11 @@ public final class Theme {
 
         TEXT = 0xFFFDFDFF;
         DIM = 0xFFDCDCE4;
-        MUTED = 0xFF9E9EAA;
-        FAINT = 0xFF75757F;
+        MUTED = 0xFFA6A6B2;
+        FAINT = 0xFF8F8F9C;
+        DANGER = 0xFFFF9A9A;
+        SUCCESS = 0xFFF4F4F7;
+        WARNING = 0xFFF1E6C9;
 
         // всё, что должно светиться — белое
         ACCENT = 0xFFF4F4F7;
@@ -188,12 +206,15 @@ public final class Theme {
 
         TEXT = 0xFFF6F2FF;
         DIM = 0xFFD6CEF2;
-        MUTED = 0xFFA99BD2;
-        FAINT = 0xFF7C6FA8;
+        MUTED = 0xFFB3A6D9;
+        FAINT = 0xFFA092CE;
+        DANGER = 0xFFFF9A9A;
+        SUCCESS = 0xFFC3A8FF;
+        WARNING = 0xFFF0DCA8;
 
         ACCENT = 0xFFC3A8FF;
         ACCENT_SOFT = 0xFFDCCBFF;
-        ACCENT_DEEP = 0xFF8E6FDB;
+        ACCENT_DEEP = 0xFFA68CEB;
         CYAN = 0xFFA9C8FF;
         GOLD = 0xFFF0DCA8;
 
@@ -228,20 +249,23 @@ public final class Theme {
         STROKE = 0xFFF5CADB;
 
         TEXT = 0xFF3A1E2A;
-        DIM = 0xFF6E4A58;
-        MUTED = 0xFF8F6373;
-        FAINT = 0xFFB38C9C;
+        DIM = 0xFF5E3C4A;
+        MUTED = 0xFF745060;
+        FAINT = 0xFF7E5667;
+        DANGER = 0xFFB3261E;
+        SUCCESS = 0xFF1B6E3C;
+        WARNING = 0xFF8A5A00;
 
         ACCENT = 0xFFFF7FA8;
         // на светлом фоне подписи должны быть тёмными, иначе не читаются
-        ACCENT_SOFT = 0xFFD6336C;
-        ACCENT_DEEP = 0xFFE8558A;
-        CYAN = 0xFFFFB38A;
-        GOLD = 0xFFC8892A;
+        ACCENT_SOFT = 0xFFC2185B;
+        ACCENT_DEEP = 0xFFEA5E8F;
+        CYAN = 0xFF9A4A12;
+        GOLD = 0xFF8A5A00;
 
-        PINK = 0xFFE84E7A;
-        PINK_DEEP = 0xFFB0004F;
-        LAVENDER = 0xFF8E6BD0;
+        PINK = 0xFFA61B4D;
+        PINK_DEEP = 0xFF8A1140;
+        LAVENDER = 0xFF6D3FB0;
         BLUSH = 0x33FF7FA8;
 
         CARD = 0xFFFFFFFF;
@@ -271,15 +295,18 @@ public final class Theme {
 
         TEXT = 0xFF1B1F24;
         DIM = 0xFF3F454D;
-        MUTED = 0xFF6B7280;
-        FAINT = 0xFF6F7885;
+        MUTED = 0xFF5D6470;
+        FAINT = 0xFF646C79;
+        DANGER = 0xFFB3261E;
+        SUCCESS = 0xFF1B6E3C;
+        WARNING = 0xFF7A5200;
 
         // спокойный синий: привычно и не спорит с цветами на экране
-        ACCENT = 0xFF2E6BE6;
+        ACCENT = 0xFF2459C8;
         ACCENT_SOFT = 0xFF1D4ED8;
         ACCENT_DEEP = 0xFF1E40AF;
         CYAN = 0xFF0E7490;
-        GOLD = 0xFFB45309;
+        GOLD = 0xFF9A4508;
 
         PINK = 0xFFBE185D;
         PINK_DEEP = 0xFF9D174D;
@@ -315,13 +342,16 @@ public final class Theme {
 
         TEXT = 0xFFEDEDED;
         DIM = 0xFFB9B9B9;
-        MUTED = 0xFF808080;
-        FAINT = 0xFF5F5F5F;
+        MUTED = 0xFFA0A0A0;
+        FAINT = 0xFF828282;
+        DANGER = 0xFFFF8A7A;
+        SUCCESS = 0xFF5AD0A8;
+        WARNING = 0xFFC9A15E;
 
         // акцент приглушённый: яркая кнопка на весь экран — это лишний свет
         ACCENT = 0xFF178F6B;
         ACCENT_SOFT = 0xFF5AD0A8;
-        ACCENT_DEEP = 0xFF0B5F47;
+        ACCENT_DEEP = 0xFF1BA57D;
         CYAN = 0xFF8FBFCF;
         GOLD = 0xFFC9A15E;
 
@@ -355,8 +385,11 @@ public final class Theme {
 
         TEXT = 0xFFF2F7FF;
         DIM = 0xFFC8D8F0;
-        MUTED = 0xFF8FA6C6;
-        FAINT = 0xFF6B809F;
+        MUTED = 0xFF9DB3D0;
+        FAINT = 0xFF849AB8;
+        DANGER = 0xFFFF9A8A;
+        SUCCESS = 0xFF8FD8FF;
+        WARNING = 0xFFF6D48A;
 
         ACCENT = 0xFFF6D48A;
         ACCENT_SOFT = 0xFFFFE9B0;

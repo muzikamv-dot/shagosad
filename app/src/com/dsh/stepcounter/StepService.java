@@ -50,6 +50,7 @@ public class StepService extends Service implements SensorEventListener {
             String a = intent.getAction();
             if (!Intent.ACTION_SCREEN_ON.equals(a)
                     && !Intent.ACTION_USER_PRESENT.equals(a)) return;
+            if (!ConsentActivity.agreed(context)) return;
             long now = System.currentTimeMillis();
             if (now - lastWakeSyncAt < WAKE_GAP_MS) return;   // не чаще раза в 15 секунд
             lastWakeSyncAt = now;
@@ -58,17 +59,26 @@ public class StepService extends Service implements SensorEventListener {
     };
 
     private long lastNotifyAt = 0L;
+    /** Выбранная пользователем норма шагов (для уведомления и вибрации). */
+    private int goalSteps = Steps.GOAL;
+    private long lastGoalReadAt = 0L;
     private long lastSaveAt = 0L;
     private int lastNotifiedSteps = -1;
 
     @Override
     public void onCreate() {
         super.onCreate();
+        if (!ConsentActivity.agreed(this)) {
+            Log.i(TAG, "согласия нет — служба не стартует");
+            stopSelf();
+            return;
+        }
         if (!SensorSync.hasActivityPermission(this)) {
             Log.w(TAG, "нет разрешения на активность — служба не стартует");
             stopSelf();
             return;
         }
+        refreshGoal();
         prefs = Steps.prefs(this);
         notificationManager = (NotificationManager) getSystemService(Context.NOTIFICATION_SERVICE);
         createChannel();
@@ -106,13 +116,26 @@ public class StepService extends Service implements SensorEventListener {
             stopSelf();
             return START_NOT_STICKY;
         }
+        if (!ConsentActivity.agreed(this)) {
+            stopSelf();
+            return START_NOT_STICKY;
+        }
+        refreshGoal();
         return START_STICKY;
+    }
+
+    private void refreshGoal() {
+        lastGoalReadAt = System.currentTimeMillis();
+        try { goalSteps = Math.max(1000, GameState.load(this).goal); }
+        catch (Exception ignored) { goalSteps = Steps.GOAL; }
     }
 
     @Override
     public void onTaskRemoved(Intent rootIntent) {
         // Свайп из «Недавних» не должен выключать счётчик на весь день.
-        AlarmScheduler.scheduleServiceRestart(this);
+        if (ConsentActivity.agreed(this) && Steps.serviceEnabled(this)) {
+            AlarmScheduler.scheduleServiceRestart(this);
+        }
         super.onTaskRemoved(rootIntent);
     }
 
@@ -134,6 +157,7 @@ public class StepService extends Service implements SensorEventListener {
     @Override
     public void onSensorChanged(SensorEvent event) {
         if (event == null || event.values == null || event.values.length == 0) return;
+        if (!ConsentActivity.agreed(this)) { stopSelf(); return; }
 
         long raw = Math.round(event.values[0]);
         long nowMs = System.currentTimeMillis();
@@ -145,8 +169,10 @@ public class StepService extends Service implements SensorEventListener {
         }
         int steps = Steps.refreshToday(this);
 
+        if (nowMs - lastGoalReadAt > 30000L) refreshGoal();
+
         String today = Steps.today();
-        if (steps >= Steps.GOAL && !today.equals(prefs.getString(Steps.KEY_GOAL_DAY, ""))) {
+        if (steps >= goalSteps && !today.equals(prefs.getString(Steps.KEY_GOAL_DAY, ""))) {
             prefs.edit().putString(Steps.KEY_GOAL_DAY, today).apply();
             vibrateOnce();
         }
@@ -181,10 +207,10 @@ public class StepService extends Service implements SensorEventListener {
         PendingIntent pi = PendingIntent.getActivity(this, 0, open,
                 PendingIntent.FLAG_UPDATE_CURRENT | PendingIntent.FLAG_IMMUTABLE);
 
-        String title = steps >= Steps.GOAL
+        String title = steps >= goalSteps
                 ? "Цель достигнута: " + Ui.steps(steps)
                 : Ui.steps(steps) + " сегодня";
-        String text = steps >= Steps.GOAL ? "Отличная работа!" : "ШагоСад работает в фоне";
+        String text = steps >= goalSteps ? "Отличная работа!" : "ШагоСад работает в фоне";
 
         return new Notification.Builder(this, CHANNEL_ID)
                 .setContentTitle(title)

@@ -26,12 +26,6 @@ public class SwipeFrameLayout extends FrameLayout {
 
     public void setListener(Listener l) { listener = l; }
 
-    /** Не даём спискам отключать перехват — иначе свайп внутри них не работает. */
-    @Override
-    public void requestDisallowInterceptTouchEvent(boolean disallow) {
-        super.requestDisallowInterceptTouchEvent(false);
-    }
-
     @Override
     public boolean onInterceptTouchEvent(MotionEvent ev) {
         switch (ev.getActionMasked()) {

@@ -3,9 +3,12 @@ package com.dsh.stepcounter;
 import android.app.Activity;
 import android.graphics.drawable.GradientDrawable;
 import android.os.Bundle;
+import android.util.TypedValue;
 import android.view.Gravity;
 import android.view.View;
 import android.view.ViewGroup;
+import android.view.WindowInsets;
+import android.widget.Button;
 import android.widget.ImageView;
 import android.widget.LinearLayout;
 import android.widget.ProgressBar;
@@ -15,9 +18,9 @@ import android.widget.TextView;
 /**
  * Экран «Достижения»: список всех медалей с прогрессом.
  *
- * Раньше это была пятая вкладка, но место внизу понадобилось для «Ивентов»,
+ * Раньше это была пятая вкладка, но место внизу понадобилось для «Событий»,
  * поэтому достижения открываются кнопкой из профиля (Магазин и Коллекция,
- * под ними Инвентарь и Достижения).
+ * под ними Сумка и Достижения).
  */
 public class AchievementsActivity extends Activity {
 
@@ -25,47 +28,47 @@ public class AchievementsActivity extends Activity {
 
     @Override
     protected void onCreate(Bundle b) {
-        super.onCreate(b);
         Theme.load(this);
+        setTheme(Theme.styleRes());
+        super.onCreate(b);
         Theme.bars(this);
         game = GameState.load(this);
 
+        final int pad = dp(Ui.SCREEN_PAD);
         LinearLayout root = new LinearLayout(this);
         root.setOrientation(LinearLayout.VERTICAL);
         root.setBackgroundColor(Theme.BG_TOP);
-        root.setPadding(dp(18), statusBarHeight() + dp(10), dp(18), 0);
-
-        TextView title = new TextView(this);
-        title.setText("ДОСТИЖЕНИЯ");
-        title.setTextColor(Theme.ACCENT_SOFT);
-        title.setTextSize(Ui.T_TITLE);
-        title.setLetterSpacing(0.10f);
-        title.setIncludeFontPadding(false);
-        title.setTypeface(android.graphics.Typeface.create("sans-serif-medium",
-                android.graphics.Typeface.NORMAL));
-
-        TextView close = new TextView(this);
-        close.setText("закрыть");
-        close.setTextColor(Theme.MUTED);
-        close.setTextSize(12);
-        close.setPadding(dp(10), dp(4), 0, dp(4));
-        close.setOnClickListener(new View.OnClickListener() {
-            @Override public void onClick(View v) { finish(); }
+        root.setOnApplyWindowInsetsListener(new View.OnApplyWindowInsetsListener() {
+            @Override public WindowInsets onApplyWindowInsets(View v, WindowInsets in) {
+                v.setPadding(pad, in.getSystemWindowInsetTop() + dp(Ui.S2),
+                        pad, in.getSystemWindowInsetBottom());
+                return in;
+            }
         });
 
+        TextView title = new TextView(this);
+        title.setText("Достижения");
+        title.setTextColor(Theme.ACCENT_SOFT);
+        title.setTextSize(Ui.T_TITLE);
+        Ui.capTitle(title);
+        title.setTypeface(Ui.medium());
+
+        Button close = headerClose("Закрыть достижения");
         LinearLayout head = new LinearLayout(this);
         head.setOrientation(LinearLayout.HORIZONTAL);
         head.setGravity(Gravity.CENTER_VERTICAL);
+        head.setPadding(0, 0, 0, dp(Ui.S2));
         head.addView(title, new LinearLayout.LayoutParams(0,
                 ViewGroup.LayoutParams.WRAP_CONTENT, 1f));
-        head.addView(close);
-        root.addView(head, new LinearLayout.LayoutParams(
-                ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT));        root.addView(Ui.divider(this));
+        head.addView(close, new LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT));
+        root.addView(head);
+        root.addView(Ui.divider(this));
 
         ScrollView scroll = new ScrollView(this);
         LinearLayout list = new LinearLayout(this);
         list.setOrientation(LinearLayout.VERTICAL);
-        list.setPadding(0, dp(6), 0, dp(20));
+        list.setPadding(0, dp(Ui.S3), 0, dp(Ui.S4));
 
         int opened = 0;
         for (Achievements.Ach a : Achievements.ALL) {
@@ -73,15 +76,26 @@ public class AchievementsActivity extends Activity {
         }
 
         TextView counter = new TextView(this);
-        counter.setText("ОТКРЫТО " + opened + " ИЗ " + Achievements.ALL.size());
-        counter.setTextColor(Theme.FAINT);
-        counter.setTextSize(10);
-        counter.setLetterSpacing(0.10f);
+        counter.setText("Открыто " + opened + " из " + Achievements.ALL.size());
+        counter.setTextColor(Theme.MUTED);
+        counter.setTextSize(Ui.T_CAPTION);
+        counter.setTypeface(Ui.medium());
         LinearLayout.LayoutParams cp = new LinearLayout.LayoutParams(
                 ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT);
-        cp.topMargin = dp(8);
-        cp.bottomMargin = dp(10);
+        cp.topMargin = dp(Ui.S2);
+        cp.bottomMargin = dp(Ui.S1);
         list.addView(counter, cp);
+
+        // D-33: экран подсказывает следующий шаг, а не заканчивается пустотой
+        TextView hint = new TextView(this);
+        hint.setText("Медали открываются сами — шагай, собирай цветы и ухаживай за садом.");
+        hint.setTextColor(Theme.FAINT);
+        hint.setTextSize(Ui.T_CAPTION);
+        hint.setLineSpacing(dp(Ui.S1), 1f);
+        LinearLayout.LayoutParams hp = new LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT);
+        hp.bottomMargin = dp(Ui.S3);
+        list.addView(hint, hp);
 
         for (Achievements.Ach a : Achievements.ALL) {
             list.addView(card(a));
@@ -125,11 +139,13 @@ public class AchievementsActivity extends Activity {
         row.setOrientation(LinearLayout.HORIZONTAL);
         row.setGravity(Gravity.CENTER_VERTICAL);
         GradientDrawable bg = new GradientDrawable();
-        bg.setColor(on ? Theme.SURFACE_HI : Theme.SURFACE);
-        bg.setCornerRadius(dp(22));
-        bg.setStroke(dp(1), on ? Theme.ACCENT_DEEP : Theme.CARD_STROKE);
+        // D-24: полученное достижение выглядит тише незакрытой цели —
+        // ровная поверхность, обычное начертание и спокойная подпись «готово».
+        bg.setColor(on ? Theme.SURFACE : Theme.SURFACE_HI);
+        bg.setCornerRadius(dp(Ui.R_LARGE));
+        bg.setStroke(dp(1), on ? Theme.CARD_STROKE : Theme.STROKE);
         row.setBackground(bg);
-        row.setPadding(dp(14), dp(11), dp(14), dp(11));
+        row.setPadding(dp(Ui.S3), dp(Ui.S3), dp(Ui.S3), dp(Ui.S3));
 
         ImageView badge = new ImageView(this);
         try {
@@ -148,8 +164,10 @@ public class AchievementsActivity extends Activity {
                 badge.setAlpha(0.5f);
             }
         } catch (Exception ignored) { }
-        LinearLayout.LayoutParams blp = new LinearLayout.LayoutParams(dp(38), dp(38));
-        blp.rightMargin = dp(10);
+        badge.setImportantForAccessibility(View.IMPORTANT_FOR_ACCESSIBILITY_NO);
+        LinearLayout.LayoutParams blp = new LinearLayout.LayoutParams(
+                dp(Ui.TOUCH), dp(Ui.TOUCH));
+        blp.rightMargin = dp(Ui.S3);
         row.addView(badge, blp);
 
         LinearLayout col = new LinearLayout(this);
@@ -157,46 +175,75 @@ public class AchievementsActivity extends Activity {
 
         TextView t = new TextView(this);
         t.setText(a.title);
-        t.setTextSize(13.5f);
-        t.setTextColor(on ? Theme.TEXT : Theme.MUTED);
+        t.setTextSize(Ui.T_BODY);
+        t.setTextColor(on ? Theme.DIM : Theme.TEXT);
+        t.setTypeface(on ? Ui.sans() : Ui.medium());
         col.addView(t);
 
         TextView d = new TextView(this);
         d.setText(a.desc);
-        d.setTextSize(10);
-        d.setTextColor(on ? Theme.MUTED : Theme.FAINT);
+        d.setTextSize(Ui.T_CAPTION);
+        d.setTextColor(Theme.MUTED);
+        d.setPadding(0, dp(Ui.S1), 0, 0);
+        d.setLineSpacing(dp(Ui.S1), 1f);
         col.addView(d);
 
         ProgressBar bar = new ProgressBar(this, null, android.R.attr.progressBarStyleHorizontal);
         bar.setMax(levelAch ? Math.max(1, a.target - 1) : a.target);
         bar.setProgress(cur);
         LinearLayout.LayoutParams brp = new LinearLayout.LayoutParams(
-                ViewGroup.LayoutParams.MATCH_PARENT, dp(5));
-        brp.topMargin = dp(6);
+                ViewGroup.LayoutParams.MATCH_PARENT, dp(Ui.S2));
+        brp.topMargin = dp(Ui.S2);
         col.addView(bar, brp);
 
         row.addView(col, new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f));
 
+        // Подпись состояния — под полосой прогресса: на 320 dp и при крупном
+        // системном шрифте она переносится, не отбирая ширину у названия.
         TextView state = new TextView(this);
         state.setText(on ? "готово"
                 : (levelAch ? "уровень " + game.level() + " из " + a.target
                             : cur + " / " + a.target));
-        state.setTextSize(10);
-        state.setTextColor(on ? Theme.ACCENT : Theme.FAINT);
-        state.setPadding(dp(10), 0, 0, 0);
-        row.addView(state);
+        state.setTextSize(Ui.T_CAPTION);
+        state.setTextColor(on ? Theme.MUTED : Theme.DIM);
+        state.setGravity(Gravity.END);
+        LinearLayout.LayoutParams stp = new LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT);
+        stp.topMargin = dp(Ui.S1);
+        col.addView(state, stp);
 
         LinearLayout.LayoutParams rp = new LinearLayout.LayoutParams(
                 ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT);
-        rp.bottomMargin = dp(8);
+        rp.bottomMargin = dp(Ui.S2);
         row.setLayoutParams(rp);
         return row;
     }
 
-    /** Высота строки состояния: иначе заголовок наезжает на часы. */
-    private int statusBarHeight() {
-        int id = getResources().getIdentifier("status_bar_height", "dimen", "android");
-        return id > 0 ? getResources().getDimensionPixelSize(id) : dp(24);
+    /** Кнопка «закрыть» в шапке: цель касания 48 dp, осмысленное имя для TalkBack. */
+    private Button headerClose(String description) {
+        Button b = new Button(this);
+        b.setText("Закрыть");
+        b.setAllCaps(false);
+        b.setTextSize(Ui.T_CAPTION);
+        b.setTypeface(Ui.medium());
+        b.setTextColor(Theme.MUTED);
+        b.setMinHeight(dp(Ui.TOUCH));
+        b.setMinimumHeight(dp(Ui.TOUCH));
+        b.setMinWidth(dp(Ui.TOUCH));
+        b.setMinimumWidth(dp(Ui.TOUCH));
+        b.setPadding(dp(Ui.S2), 0, dp(Ui.S2), 0);
+        b.setStateListAnimator(null);
+        TypedValue tv = new TypedValue();
+        if (getTheme().resolveAttribute(android.R.attr.selectableItemBackgroundBorderless, tv, true)) {
+            b.setBackgroundResource(tv.resourceId);
+        } else {
+            b.setBackground(null);
+        }
+        b.setContentDescription(description);
+        b.setOnClickListener(new View.OnClickListener() {
+            @Override public void onClick(View v) { finish(); }
+        });
+        return b;
     }
 
     private int dp(int v) {

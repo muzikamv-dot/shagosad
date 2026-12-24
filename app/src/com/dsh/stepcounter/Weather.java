@@ -45,6 +45,18 @@ final class Weather {
     static final long FRESH_MS = 20 * 60 * 1000L;
 
     private static volatile boolean fetching = false;
+    /** Живые соединения погоды: отзыв согласия обрывает и уже начатые запросы. */
+    private static final java.util.Set<HttpURLConnection> ACTIVE =
+            java.util.Collections.synchronizedSet(new java.util.HashSet<HttpURLConnection>());
+
+    /** Обрыв всех запросов погоды при отзыве согласия. */
+    static void abortNetwork() {
+        java.util.List<HttpURLConnection> copy;
+        synchronized (ACTIVE) { copy = new java.util.ArrayList<>(ACTIVE); }
+        for (HttpURLConnection c : copy) {
+            try { c.disconnect(); } catch (Exception ignored) { }
+        }
+    }
 
     private Weather() { }
 
@@ -85,6 +97,7 @@ final class Weather {
     // ---------------- координаты ----------------
 
     static boolean ensureCoords(Context ctx) {
+        if (!ConsentActivity.agreed(ctx)) return false;
         float lat = Steps.prefs(ctx).getFloat(K_LAT, Float.NaN);
         float lon = Steps.prefs(ctx).getFloat(K_LON, Float.NaN);
         if (!Float.isNaN(lat) && !Float.isNaN(lon)) return true;
@@ -106,6 +119,7 @@ final class Weather {
                 best = requestOnce(lm);
             }
             if (best == null) return false;
+            if (!ConsentActivity.agreed(ctx)) return false;
 
             Steps.prefs(ctx).edit()
                     .putFloat(K_LAT, (float) best.getLatitude())
@@ -152,12 +166,13 @@ final class Weather {
 
     /** Обновить в фоне, если кэш устарел. Безопасно звать часто. */
     static void refreshAsync(final Context ctx) {
+        if (!ConsentActivity.agreed(ctx)) return;
         if (isFresh(ctx) || fetching) return;
         fetching = true;
         final Context app = ctx.getApplicationContext();
         new Thread(new Runnable() {
             @Override public void run() {
-                try { refreshNow(app); } catch (Exception ignored) { }
+                try { if (ConsentActivity.agreed(app)) refreshNow(app); } catch (Exception ignored) { }
                 fetching = false;
             }
         }, "weather").start();
@@ -169,13 +184,14 @@ final class Weather {
      * старте, между запусками живёт кэш, ручное обновление осталось в тестах.
      */
     static void refreshOnStart(final Context ctx) {
+        if (!ConsentActivity.agreed(ctx)) return;
         if (started || fetching) return;
         started = true;
         fetching = true;
         final Context app = ctx.getApplicationContext();
         new Thread(new Runnable() {
             @Override public void run() {
-                try { refreshNow(app); } catch (Exception ignored) { }
+                try { if (ConsentActivity.agreed(app)) refreshNow(app); } catch (Exception ignored) { }
                 fetching = false;
             }
         }, "weather-start").start();
@@ -185,7 +201,9 @@ final class Weather {
 
     /** Синхронное обновление. true — данные обновились. */
     static boolean refreshNow(Context ctx) {
+        if (!ConsentActivity.agreed(ctx)) return false;
         boolean real = ensureCoords(ctx);
+        if (!ConsentActivity.agreed(ctx)) return false;
         float lat, lon;
         if (real) {
             lat = lat(ctx);
@@ -219,7 +237,7 @@ final class Weather {
             String url = String.format(Locale.US,
                     "https://api.met.no/weatherapi/locationforecast/2.0/compact"
                             + "?lat=%.4f&lon=%.4f", lat, lon);
-            String body = get(url, "ShagoSad/10.8 github.com/muzikamv-dot/shagosad");
+        String body = get(ctx, url, "ShagoSad/10.8 github.com/muzikamv-dot/shagosad");
             JSONObject root = new JSONObject(body);
             JSONObject props = root.optJSONObject("properties");
             JSONArray series = props == null ? null : props.optJSONArray("timeseries");
@@ -294,7 +312,7 @@ final class Weather {
         if (city(ctx).length() > 0) return;
         try {
             String url = String.format(Locale.US, "https://wttr.in/%.4f,%.4f?format=%%l", lat, lon);
-            String body = get(url, "curl/8.5.0").trim();
+        String body = get(ctx, url, "curl/8.5.0").trim();
             if (body.length() > 0 && body.length() < 64 && !body.startsWith("<")) {
                 Steps.prefs(ctx).edit().putString(K_CITY, body).apply();
             }
@@ -305,7 +323,7 @@ final class Weather {
         try {
             String url = String.format(Locale.US,
                     "https://wttr.in/%.4f,%.4f?format=%%l|%%C|%%t|%%p", lat, lon);
-            String body = get(url, "curl/8.5.0").trim();
+        String body = get(ctx, url, "curl/8.5.0").trim();
             if (body.length() == 0 || body.startsWith("<")) {
                 note(ctx, "wttr: пустой ответ");
                 return false;
@@ -378,7 +396,7 @@ final class Weather {
                     "https://api.open-meteo.com/v1/forecast?latitude=%.4f&longitude=%.4f"
                             + "&current=temperature_2m,cloud_cover,precipitation,snowfall,weather_code",
                     lat, lon);
-            String body = get(url, "ShagoSad/10.6");
+        String body = get(ctx, url, "ShagoSad/10.6");
             JSONObject cur = new JSONObject(body).optJSONObject("current");
             if (cur == null) {
                 note(ctx, "open-meteo: ответ без current");
@@ -397,8 +415,15 @@ final class Weather {
         }
     }
 
-    private static String get(String url, String ua) throws Exception {
+    private static String get(Context ctx, String url, String ua) throws Exception {
+        if (!ConsentActivity.agreed(ctx)) return "";
         HttpURLConnection c = (HttpURLConnection) new URL(url).openConnection();
+        ACTIVE.add(c);
+        if (!ConsentActivity.agreed(ctx)) {
+            ACTIVE.remove(c);
+            c.disconnect();
+            return "";
+        }
         c.setConnectTimeout(8000);
         c.setReadTimeout(8000);
         c.setRequestProperty("User-Agent", ua);
@@ -410,10 +435,14 @@ final class Weather {
             String line;
             while ((line = r.readLine()) != null) sb.append(line);
         } finally {
-            if (r != null) r.close();
-            c.disconnect();
+            try {
+                if (r != null) r.close();
+            } finally {
+                ACTIVE.remove(c);
+                c.disconnect();
+            }
         }
-        return sb.toString();
+        return ConsentActivity.agreed(ctx) ? sb.toString() : "";
     }
 
     private static void save(Context ctx, float temp, int code, int cloud, float prec,
@@ -474,5 +503,3 @@ final class Weather {
         return new SimpleDateFormat("HH:mm", Locale.US).format(new Date());
     }
 }
-
-

@@ -1,9 +1,12 @@
 package com.dsh.stepcounter;
 
+import android.app.Activity;
 import android.content.ContentValues;
 import android.content.Context;
+import android.content.Intent;
 import android.net.Uri;
 import android.os.Build;
+import android.provider.DocumentsContract;
 import android.provider.MediaStore;
 import android.graphics.Bitmap;
 import android.graphics.BitmapFactory;
@@ -19,6 +22,7 @@ import android.graphics.Shader;
 import android.graphics.Typeface;
 import android.media.MediaScannerConnection;
 import android.os.Environment;
+import android.widget.Toast;
 
 import java.io.File;
 import java.io.FileOutputStream;
@@ -317,10 +321,32 @@ public final class Postcard {
         return b;
     }
 
-    public static File save(Context ctx, Bitmap bmp, String name) {
-        String safe = name.replaceAll("[^\\p{L}\\p{Nd} _-]", "").trim();
+    private static String safeName(String name) {
+        String safe = name == null ? "" : name.replaceAll("[^\\p{L}\\p{Nd} _-]", "").trim();
         if (safe.length() > 60) safe = safe.substring(0, 60);
         if (safe.isEmpty()) safe = "Цветок";
+        return safe;
+    }
+
+    /** Код запроса системного выбора места сохранения открытки. */
+    public static final int REQ_SAVE_AS = 4601;
+
+    /** Сохранить открытку сразу в галерею (Pictures/Сад), как открытки с цветами. */
+    public static boolean saveToGalleryWithToast(Context ctx, Bitmap bmp, String name) {
+        if (ctx == null || bmp == null) return false;
+        boolean ok = saveToGallery(ctx, bmp, name);
+        Toast.makeText(ctx, ok ? ("Сохранено: Pictures/Сад/" + safeName(name) + ".png")
+                : "Не удалось сохранить", Toast.LENGTH_LONG).show();
+        return ok;
+    }
+
+    /** Раньше здесь принимался результат системного «Сохранить как»; теперь сохранение прямое. */
+    public static boolean onSaveResult(Activity a, int req, int res, Intent data) {
+        return false;
+    }
+
+    public static File save(Context ctx, Bitmap bmp, String name) {
+        String safe = safeName(name);
 
         // Android 10+: через MediaStore — без разрешений и сразу в галерее
         if (Build.VERSION.SDK_INT >= 29) {
@@ -454,51 +480,10 @@ public final class Postcard {
             }
         }
 
-        // украшения — в тех же местах, что на экране: считаем их положение
-        // относительно ёлки по геометрии игрового экрана и переносим на карту
-        if (placed != null && tr != null && tree != null && drift != null) {
-            float wS = ctx.getResources().getDisplayMetrics().widthPixels;
-            float hS = ctx.getResources().getDisplayMetrics().heightPixels;
-            float dwS = wS * 1.12f;
-            float dhS = dwS * drift.getHeight() / (float) drift.getWidth();
-            float bottomDriftS = hS - hS * 0.005f;
-            float thS = hS * 0.66f;
-            float twS = thS * tree.getWidth() / (float) tree.getHeight();
-            float bottomTreeS = bottomDriftS - dhS * 0.55f;
-            float topTreeS = bottomTreeS - thS;
-
-            float base = W * 0.072f;
-            for (String part : placed.split(";")) {
-                if (part.trim().isEmpty()) continue;
-                String[] kv = part.split(":");
-                if (kv.length != 2) continue;
-                String[] xy = kv[1].split(",");
-                if (xy.length != 2) continue;
-                int id;
-                float nx, ny;
-                try {
-                    id = Integer.parseInt(kv[0]);
-                    nx = Float.parseFloat(xy[0]);
-                    ny = Float.parseFloat(xy[1]);
-                } catch (NumberFormatException e) {
-                    continue;
-                }
-                Bitmap b = load(ctx, String.format("ny_orn_%02d", id + 1));
-                if (b == null) continue;
-                boolean topper = id == NewYear.TOP_ORNAMENT;
-                float size = topper ? base * 1.9f : base;
-                float k = size / Math.max(b.getWidth(), b.getHeight());
-                float bw = b.getWidth() * k;
-                float bh = b.getHeight() * k;
-
-                // положение внутри ёлки на экране (0 — верх, 1 — низ)
-                float relY = (ny * hS - topTreeS) / Math.max(1f, thS);
-                float relX = ((nx * wS) - (wS / 2f)) / Math.max(1f, twS) + 0.5f;
-                float cx0 = tr.left + relX * tr.width();
-                float cy0 = tr.top + relY * tr.height();
-                c.drawBitmap(b, null, new RectF(cx0 - bw / 2f, cy0 - bh / 2f,
-                        cx0 + bw / 2f, cy0 + bh / 2f), p);
-            }
+        // украшения — ровно там же, где на экране ёлки: переносим их положение
+        // через ту же самую геометрию сцены, а не «на глазок»
+        if (placed != null && tr != null) {
+            drawOrnaments(c, p, ctx, placed, tr, tree, drift);
         }
 
         // ---- заголовок ----
@@ -560,6 +545,73 @@ public final class Postcard {
         c.drawText("Спасибо, что гуляли вместе с нами!", W / 2f, baseY + 112f, wish2);
 
         return out;
+    }
+
+    /**
+     * Рамка ёлки на игровом экране — повторяет SceneView.treeRect(): сугроб шириной
+     * 1.12 экрана у самого низа, ёлка 0.62 высоты экрана, её низ — на 0.55 высоты
+     * сугроба. Без этого открытка и миниатюра «додумывают» геометрию и игрушки
+     * оказываются не там, где их повесили.
+     */
+    private static RectF sceneTree(Context ctx, Bitmap tree, Bitmap drift) {
+        float wS = ctx.getResources().getDisplayMetrics().widthPixels;
+        float hS = ctx.getResources().getDisplayMetrics().heightPixels;
+        float dw = wS * 1.12f;
+        float dh = drift == null ? hS * 0.14f : dw * drift.getHeight() / (float) drift.getWidth();
+        float driftBottom = hS - hS * 0.005f;
+        float th = hS * 0.62f;
+        float tw = tree == null ? wS * 0.6f : th * tree.getWidth() / (float) tree.getHeight();
+        float bottom = driftBottom - dh * 0.55f;
+        return new RectF((wS - tw) / 2f, bottom - th, (wS + tw) / 2f, bottom);
+    }
+
+    /**
+     * Игрушки на любой перерисовке ёлки (открытка, миниатюра): каждая переезжает
+     * вместе с ёлкой — её место считается в долях рамки ёлки на экране, а размер
+     * остаётся той же долей ширины ёлки, что и на экране (SceneView.ornSizeFor).
+     */
+    private static void drawOrnaments(Canvas c, Paint p, Context ctx, String placed,
+                                      RectF tr, Bitmap tree, Bitmap drift) {
+        if (placed == null || tr == null || tr.width() <= 0f) return;
+        float wS = ctx.getResources().getDisplayMetrics().widthPixels;
+        float hS = ctx.getResources().getDisplayMetrics().heightPixels;
+        RectF scene = sceneTree(ctx, tree, drift);
+        float sw = Math.max(1f, scene.width());
+        float sh = Math.max(1f, scene.height());
+        // на экране игрушка — 0.115 ширины экрана; в долях ширины ёлки это:
+        float rel = (wS * 0.115f) / sw;
+
+        for (String part : placed.split(";")) {
+            if (part.trim().isEmpty()) continue;
+            String[] kv = part.split(":");
+            if (kv.length != 2) continue;
+            String[] xy = kv[1].split(",");
+            if (xy.length != 2) continue;
+            int id;
+            float nx, ny;
+            try {
+                id = Integer.parseInt(kv[0]);
+                nx = Float.parseFloat(xy[0]);
+                ny = Float.parseFloat(xy[1]);
+            } catch (NumberFormatException e) {
+                continue;
+            }
+            Bitmap b = load(ctx, String.format("ny_orn_%02d", id + 1));
+            if (b == null) continue;
+            boolean topper = id == NewYear.TOP_ORNAMENT;
+            float size = tr.width() * rel * (topper ? 1.85f : 1f);
+            float k = size / Math.max(b.getWidth(), b.getHeight());
+            float bw = b.getWidth() * k;
+            float bh = b.getHeight() * k;
+
+            // где игрушка стоит внутри ёлки на экране (0 — верх, 1 — низ)
+            float relX = (nx * wS - scene.left) / sw;
+            float relY = (ny * hS - scene.top) / sh;
+            float cx0 = tr.left + relX * tr.width();
+            float cy0 = tr.top + relY * tr.height();
+            c.drawBitmap(b, null, new RectF(cx0 - bw / 2f, cy0 - bh / 2f,
+                    cx0 + bw / 2f, cy0 + bh / 2f), p);
+        }
     }
 
     /**
@@ -710,18 +762,22 @@ public final class Postcard {
         Bitmap garland = load(ctx, "ny_garland");
         Bitmap drift = load(ctx, "ny_drift");
 
-        // сугроб
+        // сугроб прижат к самому низу картинки, без зазора
+        float driftH = 0f;
         if (drift != null) {
             float dw = W * 1.04f;
-            float dh = dw * drift.getHeight() / (float) drift.getWidth();
-            c.drawBitmap(drift, null, new RectF((W - dw) / 2f, H - dh - 4f, (W + dw) / 2f, H - 4f), p);
+            driftH = dw * drift.getHeight() / (float) drift.getWidth();
+            c.drawBitmap(drift, null, new RectF((W - dw) / 2f, H - driftH, (W + dw) / 2f, H), p);
         }
 
         RectF tr = null;
         if (tree != null) {
+            // ёлка крупная, как и была, но сдвинута вниз: над верхушкой остаётся место
+            // звезде (она висит чуть выше дерева), а ствол уходит в сугроб
             float th = H * 0.80f;
             float tw = th * tree.getWidth() / (float) tree.getHeight();
-            tr = new RectF((W - tw) / 2f, H * 0.86f - th, (W + tw) / 2f, H * 0.86f);
+            float bottom = H - driftH * 0.22f;
+            tr = new RectF((W - tw) / 2f, bottom - th, (W + tw) / 2f, bottom);
             c.drawBitmap(tree, null, tr, p);
         }
 
@@ -743,46 +799,12 @@ public final class Postcard {
             }
         }
 
-        // игрушки: макушка всегда на верхушке, остальные по своим местам
+        // игрушки — в тех же местах, что на ёлке
         if (placed != null && tr != null) {
-            float base = W * 0.085f;
-            for (String part : placed.split(";")) {
-                if (part.trim().isEmpty()) continue;
-                String[] kv = part.split(":");
-                if (kv.length != 2) continue;
-                String[] xy = kv[1].split(",");
-                if (xy.length != 2) continue;
-                int id;
-                float nx, ny;
-                try {
-                    id = Integer.parseInt(kv[0]);
-                    nx = Float.parseFloat(xy[0]);
-                    ny = Float.parseFloat(xy[1]);
-                } catch (NumberFormatException e) {
-                    continue;
-                }
-                Bitmap b = load(ctx, String.format("ny_orn_%02d", id + 1));
-                if (b == null) continue;
-                boolean topper = id == NewYear.TOP_ORNAMENT;
-                float size = topper ? base * 1.9f : base;
-                float k = size / Math.max(b.getWidth(), b.getHeight());
-                float bw = b.getWidth() * k;
-                float bh = b.getHeight() * k;
-                float cx0 = topper ? tr.centerX()
-                        : lerp(tr.left + tr.width() * 0.16f, tr.right - tr.width() * 0.16f, nx);
-                float cy0 = topper ? tr.top + bh * 0.2f
-                        : lerp(tr.top + tr.height() * 0.16f, tr.bottom - tr.height() * 0.02f,
-                                Math.max(0f, Math.min(1f, ny)));
-                c.drawBitmap(b, null, new RectF(cx0 - bw / 2f, cy0 - bh / 2f,
-                        cx0 + bw / 2f, cy0 + bh / 2f), p);
-            }
+            drawOrnaments(c, p, ctx, placed, tr, tree, drift);
         }
         return out;
     }
-    private static float lerp(float a, float b, float t) {
-        return a + (b - a) * Math.max(0f, Math.min(1f, t));
-    }
-
     private static Bitmap load(Context ctx, String name) {
         int id = ctx.getResources().getIdentifier(name, "drawable", ctx.getPackageName());
         return id == 0 ? null : BitmapFactory.decodeResource(ctx.getResources(), id);

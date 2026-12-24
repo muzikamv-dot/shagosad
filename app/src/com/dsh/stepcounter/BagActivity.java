@@ -2,7 +2,6 @@ package com.dsh.stepcounter;
 
 import android.app.Activity;
 import android.graphics.Color;
-import android.graphics.Typeface;
 import android.graphics.drawable.GradientDrawable;
 import android.os.Bundle;
 import android.util.TypedValue;
@@ -17,11 +16,11 @@ import android.widget.TextView;
 import android.widget.Toast;
 
 /**
- * Инвентарь: купленные и бесплатные инструменты, а также редкие семечки.
+ * Сумка: купленные и бесплатные инструменты, а также редкие семечки.
  * Тяпка срезает сорняки после пропущенного дня, лопата перекапывает засохший цветок,
  * редкое семечко сажается на свободную грядку.
  */
-public class InventoryActivity extends Activity {
+public class BagActivity extends Activity {
 
     private GameState game;
     private LinearLayout list;
@@ -44,16 +43,15 @@ public class InventoryActivity extends Activity {
     }
 
     private View build() {
-        final int pad = dp(18);
+        final int pad = dp(Ui.SCREEN_PAD);
 
         LinearLayout root = new LinearLayout(this);
         root.setOrientation(LinearLayout.VERTICAL);
-        root.setBackground(new GradientDrawable(GradientDrawable.Orientation.TL_BR,
-                new int[]{Theme.BG_TOP, Theme.BG_BOTTOM}));
+        root.setBackgroundColor(Theme.BG_TOP);
         root.setOnApplyWindowInsetsListener(new View.OnApplyWindowInsetsListener() {
             @Override public WindowInsets onApplyWindowInsets(View v, WindowInsets in) {
-                v.setPadding(pad, in.getSystemWindowInsetTop() + dp(10),
-                        pad, in.getSystemWindowInsetBottom());
+                v.setPadding(pad, in.getSystemWindowInsetTop() + dp(Ui.S2),
+                        pad, in.getSystemWindowInsetBottom() + dp(Ui.S2));
                 return in;
             }
         });
@@ -61,32 +59,26 @@ public class InventoryActivity extends Activity {
         LinearLayout head = new LinearLayout(this);
         head.setOrientation(LinearLayout.HORIZONTAL);
         head.setGravity(Gravity.CENTER_VERTICAL);
+        head.setPadding(0, 0, 0, dp(Ui.S2));
 
         TextView title = new TextView(this);
-        title.setText("ИНВЕНТАРЬ");
+        title.setText("Сумка");
         title.setTextColor(Theme.ACCENT_SOFT);
         title.setTextSize(Ui.T_TITLE);
-        title.setLetterSpacing(0.10f);
-        title.setTypeface(Typeface.create("sans-serif-medium", Typeface.NORMAL));
+        Ui.capTitle(title);
+        title.setTypeface(Ui.medium());
         head.addView(title, new LinearLayout.LayoutParams(0,
                 ViewGroup.LayoutParams.WRAP_CONTENT, 1f));
-
-        TextView back = new TextView(this);
-        back.setText("закрыть");
-        back.setTextColor(Theme.MUTED);
-        back.setTextSize(12);
-        back.setPadding(dp(10), dp(6), 0, dp(6));
-        back.setOnClickListener(new View.OnClickListener() {
-            @Override public void onClick(View v) { finish(); }
-        });
-        head.addView(back);
+        head.addView(headerClose("Закрыть сумку"),
+                new LinearLayout.LayoutParams(ViewGroup.LayoutParams.WRAP_CONTENT,
+                        ViewGroup.LayoutParams.WRAP_CONTENT));
         root.addView(head);
         root.addView(Ui.divider(this));
 
         ScrollView scroll = new ScrollView(this);
         list = new LinearLayout(this);
         list.setOrientation(LinearLayout.VERTICAL);
-        list.setPadding(0, dp(12), 0, 0);
+        list.setPadding(0, dp(Ui.S3), 0, dp(Ui.S3));
         scroll.addView(list, new LinearLayout.LayoutParams(
                 ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT));
         root.addView(scroll, new LinearLayout.LayoutParams(
@@ -97,6 +89,18 @@ public class InventoryActivity extends Activity {
     private void fill() {
         list.removeAllViews();
 
+        boolean hasSeeds = false;
+        for (java.util.Map.Entry<Integer, Integer> e : game.rareSeeds.entrySet()) {
+            if (e.getValue() != null && e.getValue().intValue() > 0) { hasSeeds = true; break; }
+        }
+        if (hasSeeds || game.hoes > 0 || game.shovels > 0 || game.gardeners > 0) {
+            String tip = "Нажми на иконку, чтобы прочитать описание.";
+            if (hasSeeds && !game.plotEmpty()) {
+                tip = "Грядка занята — посадить семечко можно после сбора цветка. " + tip;
+            }
+            list.addView(tipBanner(tip));
+        }
+
         // редкие семечки: купил в магазине — лежит здесь, посадил — пропадает отсюда
         for (java.util.Map.Entry<Integer, Integer> e : game.rareSeeds.entrySet()) {
             int species = e.getKey().intValue();
@@ -104,8 +108,8 @@ public class InventoryActivity extends Activity {
             if (count > 0) list.addView(rareSeedCard(species, count));
         }
 
-        // пока инструмент не куплен — его строки нет: инвентарь просто пустой,
-        // без заглушек и слова «нет»
+        // пока инструмент не куплен — его строки нет; пустая сумка
+        // показывает объяснение и подсказку в конце fill()
         if (game.hoes > 0) {
             list.addView(tool("Тяпка", game.hoes,
                     "срезает один сорняк. Сорняки появляются, если не выполнить норму шагов.",
@@ -126,22 +130,54 @@ public class InventoryActivity extends Activity {
         }
 
         if (game.neglect > 0) {
-            list.addView(card("Пропусков подряд: " + game.neglect,
-                    game.withered ? "Цветок засох — нужна лопата."
-                            : (game.weeds > 0 ? "На цветке сорняков: " + game.weeds + "." : "")));
+            String status;
+            if (game.withered) {
+                status = "Цветок засох — нужна лопата: она перекопает землю и вернёт грядку.";
+            } else if (game.weeds > 0) {
+                status = "На цветке сорняков: " + game.weeds + ". Срежь их тяпкой.";
+            } else {
+                status = "Сорняков пока нет. Выполняй норму шагов каждый день — "
+                        + "тогда цветок останется здоровым.";
+            }
+            list.addView(card("Пропусков подряд: " + game.neglect, status));
+        }
+
+        // D-32/D-33: пустая сумка объясняет, что здесь появится и куда идти
+        if (list.getChildCount() == 0) {
+            LinearLayout empty = Ui.emptyState(this, "Сумка пока пуста",
+                    "Купленные инструменты и редкие семечки появляются здесь. "
+                            + "Загляни в магазин: там тяпка, лопата, садовник и необычные семечки.");
+            list.addView(empty, new LinearLayout.LayoutParams(
+                    ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT));
         }
     }
 
+    /** Одна общая подсказка сверху списка, вместо повтора в каждой карточке. */
+    private View tipBanner(String text) {
+        TextView t = new TextView(this);
+        t.setText(text);
+        t.setTextColor(Theme.MUTED);
+        t.setTextSize(Ui.T_CAPTION);
+        t.setLineSpacing(dp(2), 1f);
+        t.setBackground(Ui.card(this).getBackground());
+        t.setPadding(dp(Ui.S3), dp(Ui.S2), dp(Ui.S3), dp(Ui.S2));
+        LinearLayout.LayoutParams lp = new LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT);
+        lp.bottomMargin = dp(Ui.S2);
+        t.setLayoutParams(lp);
+        return t;
+    }
+
     /**
-     * Редкое семечко в инвентаре. Кнопка «Посадить» работает, когда грядка свободна;
-     * после посадки семечко из инвентаря исчезает.
+     * Редкое семечко в сумке. Кнопка «Посадить» работает, когда грядка свободна;
+     * после посадки семечко из сумки исчезает.
      */
     private View rareSeedCard(final int species, int count) {
         LinearLayout box = new LinearLayout(this);
         box.setOrientation(LinearLayout.VERTICAL);
-        box.setPadding(dp(16), dp(14), dp(16), dp(14));
+        box.setPadding(dp(Ui.S3), dp(Ui.S3), dp(Ui.S3), dp(Ui.S3));
         GradientDrawable bg = new GradientDrawable();
-        bg.setCornerRadius(dp(22));
+        bg.setCornerRadius(dp(Ui.R_LARGE));
         bg.setColor(Theme.SURFACE_HI);
         bg.setStroke(dp(1), Theme.GOLD);
         box.setBackground(bg);
@@ -158,35 +194,37 @@ public class InventoryActivity extends Activity {
         icon.setScaleType(android.widget.ImageView.ScaleType.FIT_CENTER);
         GradientDrawable ico = new GradientDrawable();
         ico.setColor(Theme.SURFACE);
-        ico.setCornerRadius(dp(14));
+        ico.setCornerRadius(dp(Ui.R_MEDIUM));
         ico.setStroke(dp(1), Theme.CARD_STROKE);
         icon.setBackground(ico);
-        icon.setPadding(dp(6), dp(6), dp(6), dp(6));
+        icon.setPadding(dp(Ui.S2), dp(Ui.S2), dp(Ui.S2), dp(Ui.S2));
         // тап по иконке — описание именно этого семечка
         icon.setClickable(true);
+        icon.setFocusable(true);
+        icon.setContentDescription("Описание семечка: " + Rare.name(species));
         icon.setOnClickListener(new View.OnClickListener() {
             @Override public void onClick(View v) {
-                ItemInfo.show(InventoryActivity.this, Rare.name(species),
-                        "Редкое семечко: посадите на грядку и полейте 10 раз — "
+                ItemInfo.show(BagActivity.this, Rare.name(species),
+                        "Редкое семечко: посади на грядку и полей 10 раз — "
                                 + "вырастет необычный цветок и даст открытку в коллекцию.\n\n"
-                                + "После посадки семечко из инвентаря исчезает.");
+                                + "После посадки семечко из сумки исчезает.");
             }
         });
-        LinearLayout.LayoutParams ilp = new LinearLayout.LayoutParams(dp(44), dp(44));
-        ilp.rightMargin = dp(12);
+        LinearLayout.LayoutParams ilp = new LinearLayout.LayoutParams(dp(Ui.TOUCH), dp(Ui.TOUCH));
+        ilp.rightMargin = dp(Ui.S3);
         row.addView(icon, ilp);
 
         TextView t = new TextView(this);
         t.setText(Rare.name(species));
-        t.setTextColor(Theme.GOLD);
-        t.setTextSize(13.5f);
+        t.setTextColor(Theme.TEXT);
+        t.setTextSize(Ui.T_BODY);
         t.setTypeface(Ui.medium());
         row.addView(t, new LinearLayout.LayoutParams(0,
                 ViewGroup.LayoutParams.WRAP_CONTENT, 1f));
 
         TextView c = new TextView(this);
-        c.setText("× " + count);
-        c.setTextSize(13);
+        c.setText(count + " шт.");
+        c.setTextSize(Ui.T_CAPTION);
         c.setTypeface(Ui.medium());
         c.setTextColor(Theme.ACCENT_SOFT);
         row.addView(c);
@@ -194,51 +232,46 @@ public class InventoryActivity extends Activity {
 
         LinearLayout.LayoutParams lp = new LinearLayout.LayoutParams(
                 ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT);
-        lp.bottomMargin = dp(12);
+        lp.bottomMargin = dp(Ui.S2);
         box.setLayoutParams(lp);
 
-        TextView d = new TextView(this);
-        d.setText("нажми на иконку — что делает");
-        d.setTextColor(Theme.FAINT);
-        d.setTextSize(10);
-        d.setPadding(0, dp(6), 0, dp(10));
-        box.addView(d);
-
-        Button plant = new Button(this);
-        plant.setAllCaps(false);
-        plant.setTextSize(13.5f);
-        GradientDrawable bbg = new GradientDrawable();
-        bbg.setCornerRadius(dp(24));
         if (game.plotEmpty()) {
+            Button plant = new Button(this);
+            plant.setAllCaps(false);
+            plant.setTextSize(Ui.T_BODY);
+            plant.setTypeface(Ui.medium());
+            plant.setStateListAnimator(null);
+            plant.setMinHeight(dp(Ui.TOUCH));
+            plant.setMinimumHeight(dp(Ui.TOUCH));
+            plant.setPadding(dp(Ui.S3), dp(Ui.S2), dp(Ui.S3), dp(Ui.S2));
+            GradientDrawable bbg = new GradientDrawable();
+            bbg.setCornerRadius(dp(Ui.R_LARGE));
             bbg.setColor(Theme.GOLD);
             plant.setText("Посадить");
-            plant.setTextColor(0xFF2A1E00);
+            // в светлых темах золото тёмное — на нём читается только белый текст
+            plant.setTextColor(Theme.isLight() ? Color.WHITE : Theme.ON_ACCENT);
             plant.setOnClickListener(new View.OnClickListener() {
                 @Override public void onClick(View v) { plantSeed(species); }
             });
-        } else {
-            // грядка занята: сажать пока некуда, но семечко остаётся в инвентаре
-            bbg.setColor(Theme.SURFACE);
-            plant.setText("Грядка занята — соберите цветок в саду");
-            plant.setTextColor(Theme.MUTED);
-            plant.setEnabled(false);
+            plant.setBackground(bbg);
+            LinearLayout.LayoutParams plp = new LinearLayout.LayoutParams(
+                    ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT);
+            plp.topMargin = dp(Ui.S2);
+            box.addView(plant, plp);
         }
-        plant.setBackground(bbg);
-        box.addView(plant, new LinearLayout.LayoutParams(
-                ViewGroup.LayoutParams.MATCH_PARENT, dp(46)));
         return box;
     }
 
-    /** Посадить семечко из инвентаря: оно уходит на грядку и пропадает из списка. */
+    /** Посадить семечко из сумки: оно уходит на грядку и пропадает из списка. */
     private void plantSeed(int species) {
         if (!game.plantRareSeed(species)) {
-            Toast.makeText(this, "Грядка занята: сначала соберите цветок в саду",
-                    Toast.LENGTH_SHORT).show();
+            Toast.makeText(this, "Грядка занята. Сначала собери выросший цветок в саду.",
+                    Toast.LENGTH_LONG).show();
             return;
         }
         game.save(this);
         fill();
-        Toast.makeText(this, "Семечко посажено — растите его в саду",
+        Toast.makeText(this, "Семечко посажено — расти его в саду",
                 Toast.LENGTH_SHORT).show();
     }
 
@@ -246,9 +279,9 @@ public class InventoryActivity extends Activity {
     private View tool(String name, int count, String desc, int price, int kind) {
         LinearLayout box = new LinearLayout(this);
         box.setOrientation(LinearLayout.VERTICAL);
-        box.setPadding(dp(16), dp(14), dp(16), dp(14));
+        box.setPadding(dp(Ui.S3), dp(Ui.S3), dp(Ui.S3), dp(Ui.S3));
         GradientDrawable bg = new GradientDrawable();
-        bg.setCornerRadius(dp(22));
+        bg.setCornerRadius(dp(Ui.R_LARGE));
         bg.setColor(Theme.SURFACE);
         bg.setStroke(dp(1), Theme.CARD_STROKE);
         box.setBackground(bg);
@@ -258,55 +291,49 @@ public class InventoryActivity extends Activity {
         row.setGravity(Gravity.CENTER_VERTICAL);
 
         ToolIcon.View icon = new ToolIcon.View(this, kind);
-        LinearLayout.LayoutParams ip = new LinearLayout.LayoutParams(dp(44), dp(44));
-        ip.rightMargin = dp(12);
+        LinearLayout.LayoutParams ip = new LinearLayout.LayoutParams(dp(Ui.TOUCH), dp(Ui.TOUCH));
+        ip.rightMargin = dp(Ui.S3);
         icon.setClickable(true);
+        icon.setFocusable(true);
+        icon.setContentDescription("Описание: " + name);
         icon.setOnClickListener(new View.OnClickListener() {
-            @Override public void onClick(View v) { ItemInfo.show(InventoryActivity.this, kind); }
+            @Override public void onClick(View v) { ItemInfo.show(BagActivity.this, kind); }
         });
         row.addView(icon, ip);
 
         TextView t = new TextView(this);
         t.setText(name);
         t.setTextColor(Theme.TEXT);
-        t.setTextSize(13.5f);
+        t.setTextSize(Ui.T_BODY);
         t.setTypeface(Ui.medium());
         row.addView(t, new LinearLayout.LayoutParams(0,
                 ViewGroup.LayoutParams.WRAP_CONTENT, 1f));
 
         TextView c = new TextView(this);
-        c.setText(count > 0 ? "× " + count : "нет");
-        c.setTextSize(13);
+        c.setText(count > 0 ? count + " шт." : "нет");
+        c.setTextSize(Ui.T_CAPTION);
         c.setTypeface(Ui.medium());
-        c.setTextColor(count > 0 ? Theme.ACCENT_SOFT : Theme.FAINT);
+        c.setTextColor(count > 0 ? Theme.ACCENT_SOFT : Theme.MUTED);
         row.addView(c);
         box.addView(row);
 
-        // короткая подсказка вместо абзаца: подробности — в окне по тапу на иконку
-        TextView hint = new TextView(this);
-        hint.setText("нажми на иконку — что делает");
-        hint.setTextColor(Theme.FAINT);
-        hint.setTextSize(10);
-        hint.setPadding(0, dp(6), 0, 0);
-        box.addView(hint);
-
         LinearLayout.LayoutParams lp = new LinearLayout.LayoutParams(
                 ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT);
-        lp.bottomMargin = dp(12);
+        lp.bottomMargin = dp(Ui.S2);
         box.setLayoutParams(lp);
         return box;
     }
 
     /**
      * Садовник: применяется на грядку и даёт день без штрафов.
-     * Из инвентаря уходит в момент применения.
+     * Из сумки уходит в момент применения.
      */
     private View gardener(int count) {
         LinearLayout box = new LinearLayout(this);
         box.setOrientation(LinearLayout.VERTICAL);
-        box.setPadding(dp(16), dp(14), dp(16), dp(14));
+        box.setPadding(dp(Ui.S3), dp(Ui.S3), dp(Ui.S3), dp(Ui.S3));
         GradientDrawable bg = new GradientDrawable();
-        bg.setCornerRadius(dp(22));
+        bg.setCornerRadius(dp(Ui.R_LARGE));
         bg.setColor(Theme.SURFACE);
         bg.setStroke(dp(1), Theme.GOLD);
         box.setBackground(bg);
@@ -316,12 +343,14 @@ public class InventoryActivity extends Activity {
         row.setGravity(Gravity.CENTER_VERTICAL);
 
         ToolIcon.View icon = new ToolIcon.View(this, ToolIcon.GARDENER);
-        LinearLayout.LayoutParams ip = new LinearLayout.LayoutParams(dp(44), dp(44));
-        ip.rightMargin = dp(12);
+        LinearLayout.LayoutParams ip = new LinearLayout.LayoutParams(dp(Ui.TOUCH), dp(Ui.TOUCH));
+        ip.rightMargin = dp(Ui.S3);
         icon.setClickable(true);
+        icon.setFocusable(true);
+        icon.setContentDescription("Описание: Садовник");
         icon.setOnClickListener(new View.OnClickListener() {
             @Override public void onClick(View v) {
-                ItemInfo.show(InventoryActivity.this, ToolIcon.GARDENER);
+                ItemInfo.show(BagActivity.this, ToolIcon.GARDENER);
             }
         });
         row.addView(icon, ip);
@@ -329,32 +358,29 @@ public class InventoryActivity extends Activity {
         TextView t = new TextView(this);
         t.setText("Садовник");
         t.setTextColor(Theme.TEXT);
-        t.setTextSize(13.5f);
+        t.setTextSize(Ui.T_BODY);
         t.setTypeface(Ui.medium());
         row.addView(t, new LinearLayout.LayoutParams(0,
                 ViewGroup.LayoutParams.WRAP_CONTENT, 1f));
 
         TextView c = new TextView(this);
-        c.setText("× " + count);
-        c.setTextSize(13);
+        c.setText(count + " шт.");
+        c.setTextSize(Ui.T_CAPTION);
         c.setTypeface(Ui.medium());
         c.setTextColor(Theme.ACCENT_SOFT);
         row.addView(c);
         box.addView(row);
 
-        // подробности — в окне по тапу на иконку
-        TextView d = new TextView(this);
-        d.setText("нажми на иконку — что делает");
-        d.setTextColor(Theme.FAINT);
-        d.setTextSize(10);
-        d.setPadding(0, dp(6), 0, dp(10));
-        box.addView(d);
-
         Button apply = new Button(this);
         apply.setAllCaps(false);
-        apply.setTextSize(13.5f);
+        apply.setTextSize(Ui.T_BODY);
+        apply.setTypeface(Ui.medium());
+        apply.setStateListAnimator(null);
+        apply.setMinHeight(dp(Ui.TOUCH));
+        apply.setMinimumHeight(dp(Ui.TOUCH));
+        apply.setPadding(dp(Ui.S3), dp(Ui.S2), dp(Ui.S3), dp(Ui.S2));
         GradientDrawable bbg = new GradientDrawable();
-        bbg.setCornerRadius(dp(24));
+        bbg.setCornerRadius(dp(Ui.R_LARGE));
         if (game.isFrozenToday()) {
             // второй садовник сегодня не нужен: грядка уже подо льдом
             bbg.setColor(Theme.SURFACE);
@@ -364,25 +390,31 @@ public class InventoryActivity extends Activity {
         } else {
             bbg.setColor(Theme.GOLD);
             apply.setText("Применить на грядку");
-            apply.setTextColor(0xFF2A1E00);
+            // в светлых темах золото тёмное — на нём читается только белый текст
+            apply.setTextColor(Theme.isLight() ? Color.WHITE : Theme.ON_ACCENT);
             apply.setOnClickListener(new View.OnClickListener() {
                 @Override public void onClick(View v) { applyGardener(); }
             });
         }
         apply.setBackground(bbg);
         box.addView(apply, new LinearLayout.LayoutParams(
-                ViewGroup.LayoutParams.MATCH_PARENT, dp(46)));
+                ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT));
 
         LinearLayout.LayoutParams lp = new LinearLayout.LayoutParams(
                 ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT);
-        lp.bottomMargin = dp(12);
+        lp.bottomMargin = dp(Ui.S2);
         box.setLayoutParams(lp);
         return box;
     }
 
-    /** Применить садовника: +1 день заморозки, садовник уходит из инвентаря. */
+    /** Применить садовника: +1 день заморозки, садовник уходит из сумки. */
     private void applyGardener() {
-        if (!game.applyGardener()) return;
+        if (!game.applyGardener()) {
+            Toast.makeText(this,
+                    "Не удалось применить садовника. Попробуй ещё раз.",
+                    Toast.LENGTH_SHORT).show();
+            return;
+        }
         game.save(this);
         fill();
         Toast.makeText(this, "Грядка заморожена: пропущенный день пройдёт без штрафа",
@@ -393,9 +425,9 @@ public class InventoryActivity extends Activity {
     private View card(String title, String text) {
         LinearLayout box = new LinearLayout(this);
         box.setOrientation(LinearLayout.VERTICAL);
-        box.setPadding(dp(16), dp(14), dp(16), dp(14));
+        box.setPadding(dp(Ui.S3), dp(Ui.S3), dp(Ui.S3), dp(Ui.S3));
         GradientDrawable bg = new GradientDrawable();
-        bg.setCornerRadius(dp(22));
+        bg.setCornerRadius(dp(Ui.R_LARGE));
         bg.setColor(Theme.SURFACE);
         bg.setStroke(dp(1), Theme.CARD_STROKE);
         box.setBackground(bg);
@@ -403,7 +435,7 @@ public class InventoryActivity extends Activity {
         TextView t = new TextView(this);
         t.setText(title);
         t.setTextColor(Theme.TEXT);
-        t.setTextSize(13.5f);
+        t.setTextSize(Ui.T_BODY);
         t.setTypeface(Ui.medium());
         box.addView(t);
 
@@ -411,16 +443,43 @@ public class InventoryActivity extends Activity {
             TextView d = new TextView(this);
             d.setText(text);
             d.setTextColor(Theme.MUTED);
-            d.setTextSize(11.5f);
-            d.setPadding(0, dp(6), 0, 0);
-            d.setLineSpacing(dp(2), 1f);
+            d.setTextSize(Ui.T_CAPTION);
+            d.setPadding(0, dp(Ui.S2), 0, 0);
+            d.setLineSpacing(dp(Ui.S1), 1f);
             box.addView(d);
         }
 
         LinearLayout.LayoutParams lp = new LinearLayout.LayoutParams(
                 ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT);
-        lp.bottomMargin = dp(12);
+        lp.bottomMargin = dp(Ui.S2);
         box.setLayoutParams(lp);
         return box;
+    }
+
+    /** Кнопка «закрыть» в шапке: цель касания 48 dp, осмысленное имя для TalkBack. */
+    private Button headerClose(String description) {
+        Button b = new Button(this);
+        b.setText("Закрыть");
+        b.setAllCaps(false);
+        b.setTextSize(Ui.T_CAPTION);
+        b.setTypeface(Ui.medium());
+        b.setTextColor(Theme.MUTED);
+        b.setMinHeight(dp(Ui.TOUCH));
+        b.setMinimumHeight(dp(Ui.TOUCH));
+        b.setMinWidth(dp(Ui.TOUCH));
+        b.setMinimumWidth(dp(Ui.TOUCH));
+        b.setPadding(dp(Ui.S2), 0, dp(Ui.S2), 0);
+        b.setStateListAnimator(null);
+        TypedValue tv = new TypedValue();
+        if (getTheme().resolveAttribute(android.R.attr.selectableItemBackgroundBorderless, tv, true)) {
+            b.setBackgroundResource(tv.resourceId);
+        } else {
+            b.setBackground(null);
+        }
+        b.setContentDescription(description);
+        b.setOnClickListener(new View.OnClickListener() {
+            @Override public void onClick(View v) { finish(); }
+        });
+        return b;
     }
 }

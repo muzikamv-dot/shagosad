@@ -8,7 +8,9 @@ import android.graphics.Path;
 import android.graphics.PathMeasure;
 import android.graphics.RectF;
 import android.graphics.Shader;
+import android.view.View;
 import android.widget.LinearLayout;
+import android.widget.TextView;
 import java.util.ArrayList;
 
 /**
@@ -53,6 +55,7 @@ public class RingBubble extends LinearLayout {
     private int tickSeq = 0;   // сквозной номер насечки: длинная/короткая строго по очереди
     private float morph = 1f;  // 0 — пилюля (как круг), 1 — прямоугольник с малым скруглением
     private boolean volumetric = true;   // рисовать объём: тени и блики, как у кольца
+    private String a11yText = "";
 
     public RingBubble(Context c) {
         super(c);
@@ -100,10 +103,60 @@ public class RingBubble extends LinearLayout {
 
     /** Доля закрытой нормы — как у круглого кольца. */
     public void setProgress(float p) {
+        updateA11yFromChildren();
         float v = Math.max(0f, Math.min(1f, p));
         if (Math.abs(v - progress) < 0.0005f) return;
         progress = v;
         if (glow > 0f) invalidate();
+    }
+
+    /**
+     * D-34: подпись для TalkBack «Сегодня N шагов из цели M» собирается из
+     * дочерних TextView (число шагов и строка «из … · N%»): своей копии шагов
+     * у рамки нет, а внешний код менять нельзя. TextView.setNumber/ setText
+     * может не вызвать onLayout, поэтому обновляем и здесь, и в onLayout,
+     * и перед отрисовкой — подпись меняется только при реальном изменении.
+     */
+    private void updateA11yFromChildren() {
+        String steps = null, goal = null;
+        for (int i = 0; i < getChildCount(); i++) {
+            View child = getChildAt(i);
+            if (!(child instanceof TextView)) continue;
+            CharSequence cs = ((TextView) child).getText();
+            if (cs == null) continue;
+            String s = cs.toString().trim();
+            if (s.length() == 0) continue;
+            if (steps == null) steps = s;
+            else if (goal == null) goal = s;
+        }
+        String desc;
+        if (steps != null && goal != null) {
+            desc = "Сегодня " + stepsText(steps) + " " + goal;
+        } else if (steps != null) {
+            desc = "Сегодня " + stepsText(steps);
+        } else {
+            desc = "Кольцо прогресса шагов";
+        }
+        if (!desc.equals(a11yText)) {
+            a11yText = desc;
+            setContentDescription(desc);
+        }
+    }
+
+    /** «6200» → «6 200 шагов»; если строка не число, оставляем как есть. */
+    private static String stepsText(String s) {
+        try {
+            int n = Integer.parseInt(s.replace(" ", "").replace("\u2009", ""));
+            return CanvasA11y.num(n) + " " + Ui.pluralWord(n);
+        } catch (NumberFormatException e) {
+            return s + " шагов";
+        }
+    }
+
+    @Override
+    protected void onLayout(boolean changed, int l, int t, int r, int b) {
+        super.onLayout(changed, l, t, r, b);
+        updateA11yFromChildren();
     }
 
     /** Контур, длина, точка «верх по центру» и раскладка насечек по сторонам. */
@@ -241,6 +294,7 @@ public class RingBubble extends LinearLayout {
 
     @Override
     protected void dispatchDraw(Canvas c) {
+        updateA11yFromChildren();
         if (glow > 0.01f) buildFrame();
         if (glow > 0.01f && frameLen > 0f) {
             if (volumetric) {

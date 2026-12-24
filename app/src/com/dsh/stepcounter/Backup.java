@@ -54,7 +54,7 @@ public final class Backup {
         // версия, которой сделана копия: по ней видно, можно ли её грузить в эту сборку
         o.put("versionCode", appVersionCode(c));
         o.put("versionName", appVersionName(c));
-        o.put("version", 4);
+        o.put("version", 5);
         o.put("exported", System.currentTimeMillis());
         o.put("garden", read(new File(c.getFilesDir(), "garden.json")));
         o.put("journal", read(new File(c.getFilesDir(), "journal.txt")));
@@ -82,13 +82,47 @@ public final class Backup {
         for (String id : Achievements.shown(c)) achShown.put(id);
         o.put("achShown", achShown);
 
-        // ВСЕ настройки приложения: рост, вес, калории, тема, дневные итоги, служба,
+        // Основные настройки приложения: рост, вес, калории, тема, дневные итоги, служба,
         // обучение, служебные метки журнала. Раньше копия их не сохраняла.
         o.put("prefsSteps", dumpPrefs(c, Steps.PREFS));
         o.put("prefsUi", dumpPrefs(c, "ui"));
-        // id/secret сада: без них восстановление копии создаёт новый сад
-        o.put("prefsSocial", dumpPrefs(c, Social.prefsName()));
+        // Ключи сада (garden_secret, device_key) в копию не пишем: файл копии
+        // человек может переслать или положить в облако. После восстановления
+        // сетевой профиль привяжется заново, прогресс и журнал перенесутся.
         return o.toString();
+    }
+
+    /** Атомарная запись двоичного файла (аватар): через .tmp и переименование. */
+    private static boolean writeBytesAtomically(File target, byte[] data) {
+        File tmp = new File(target.getParentFile(), target.getName() + ".tmp");
+        java.io.FileOutputStream out = null;
+        try {
+            out = new java.io.FileOutputStream(tmp, false);
+            out.write(data);
+            out.flush();
+            out.getFD().sync();
+            out.close();
+            out = null;
+            if (tmp.renameTo(target)) return true;
+        } catch (Exception ignored) {
+        } finally {
+            try { if (out != null) out.close(); } catch (Exception ignored) { }
+        }
+        out = null;
+        try {
+            out = new java.io.FileOutputStream(target, false);
+            out.write(data);
+            out.flush();
+            out.getFD().sync();
+            out.close();
+            out = null;
+            tmp.delete();
+            return true;
+        } catch (Exception ignored) {
+            return false;
+        } finally {
+            try { if (out != null) out.close(); } catch (Exception ignored) { }
+        }
     }
 
     /** Сложить все значения набора настроек в JSON с типами. */
@@ -147,7 +181,7 @@ public final class Backup {
             if (code <= 0 || mine <= 0 || code <= mine) return null;
             String name = o.optString("versionName", "");
             return "Копия сделана в версии " + (name.isEmpty() ? String.valueOf(code) : name)
-                    + ", а у вас " + appVersionName(c) + ".\n\n"
+                    + ", а у тебя " + appVersionName(c) + ".\n\n"
                     + "В новой версии есть цветы и настройки, которых эта сборка не знает: "
                     + "после восстановления сад может не открыться. Лучше сначала обновить приложение.";
         } catch (Exception e) {
@@ -190,19 +224,38 @@ public final class Backup {
             String garden = o.optString("garden", "");
             String journal = o.optString("journal", "");
             if (garden.length() == 0) return -1;
-            write(new File(c.getFilesDir(), "garden.json"), garden);
-            if (journal.length() > 0) write(new File(c.getFilesDir(), "journal.txt"), journal);
-
+            // Проверяем JSON сада и декодируем фото до того, как затронем текущие файлы.
+            try { new JSONObject(garden); } catch (Exception e) { return -1; }
             String avatar = o.optString("avatar", "");
+            byte[] avatarBytes = null;
             if (avatar.length() > 0) {
                 try {
-                    byte[] data = android.util.Base64.decode(avatar, android.util.Base64.NO_WRAP);
-                    java.io.FileOutputStream out = new java.io.FileOutputStream(
-                            new java.io.File(c.getFilesDir(), "avatar.png"), false);
-                    out.write(data);
-                    out.close();
-                } catch (Exception ignored) { }
+                    avatarBytes = android.util.Base64.decode(avatar, android.util.Base64.NO_WRAP);
+                } catch (Exception e) { return -1; }
             }
+
+            synchronized (GameState.dataLock()) {
+            // Пока идёт восстановление, ни старый save, ни фоновый load не могут
+            // прочитать/записать половину сада. Старые объекты сразу теряют поколение.
+            GameState.invalidateOtherInstances();
+            File gardenFile = new File(c.getFilesDir(), "garden.json");
+            File journalFile = new File(c.getFilesDir(), "journal.txt");
+            File avatarFile = new File(c.getFilesDir(), "avatar.png");
+            if (!Steps.writeAtomically(gardenFile, garden)) return -1;
+            if (journal.length() > 0) {
+                if (!Steps.writeAtomically(journalFile, journal)) return -1;
+            } else {
+                // В копии журнала нет — старый текущий журнал не должен остаться.
+                if (journalFile.exists() && !journalFile.delete()) return -1;
+            }
+            if (avatarBytes != null) {
+                if (!writeBytesAtomically(avatarFile, avatarBytes)) return -1;
+            } else {
+                // В копии фото нет — убираем старое фото, иначе оно осталось бы на сервере.
+                if (avatarFile.exists() && !avatarFile.delete()) return -1;
+            }
+            // Восстановленный сад сразу становится и последней резервной копией.
+            if (!Steps.writeAtomically(new File(c.getFilesDir(), "garden.backup.json"), garden)) return -1;
 
             // медали: набор «отпразднованных» возвращаем к состоянию копии,
             // иначе после загрузки остаются медали, полученные уже после сохранения
@@ -217,16 +270,17 @@ public final class Backup {
                 Steps.prefs(c).edit().putStringSet(Achievements.PREF_SHOWN, set).apply();
             } catch (Exception ignored) { }
 
-            // настройки: возвращаем оба набора целиком
+            // настройки: возвращаем оба набора целиком. Сетевые ключи не трогаем:
+            // копия их больше не содержит, даже если файл сохранён старой версией.
             try {
                 restorePrefs(c, Steps.PREFS, o.optJSONObject("prefsSteps"));
                 restorePrefs(c, "ui", o.optJSONObject("prefsUi"));
-                restorePrefs(c, Social.prefsName(), o.optJSONObject("prefsSocial"));
             } catch (Exception ignored) { }
 
             int restored = journal.length() > 0 ? 2 : 1;
             if (avatar.length() > 0) restored++;
             return restored;
+            }
         } catch (Exception e) {
             return -1;
         }

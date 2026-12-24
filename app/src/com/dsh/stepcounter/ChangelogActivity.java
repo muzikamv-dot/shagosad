@@ -2,7 +2,6 @@ package com.dsh.stepcounter;
 
 import android.app.Activity;
 import android.graphics.Color;
-import android.graphics.Typeface;
 import android.graphics.drawable.GradientDrawable;
 import android.os.Bundle;
 import android.util.TypedValue;
@@ -10,6 +9,7 @@ import android.view.Gravity;
 import android.view.View;
 import android.view.ViewGroup;
 import android.view.WindowInsets;
+import android.widget.Button;
 import android.widget.LinearLayout;
 import android.widget.ScrollView;
 import android.widget.TextView;
@@ -33,12 +33,11 @@ public class ChangelogActivity extends Activity {
     }
 
     private View build() {
-        final int pad = dp(16);
+        final int pad = dp(Ui.SCREEN_PAD);
 
         LinearLayout root = new LinearLayout(this);
         root.setOrientation(LinearLayout.VERTICAL);
-        root.setBackground(new GradientDrawable(GradientDrawable.Orientation.TL_BR,
-                new int[]{Theme.BG_TOP, Theme.BG_BOTTOM}));
+        root.setBackgroundColor(Theme.BG_TOP);
         root.setOnApplyWindowInsetsListener(new View.OnApplyWindowInsetsListener() {
             @Override public WindowInsets onApplyWindowInsets(View v, WindowInsets in) {
                 v.setPadding(0, in.getSystemWindowInsetTop(), 0, in.getSystemWindowInsetBottom());
@@ -49,22 +48,29 @@ public class ChangelogActivity extends Activity {
         LinearLayout head = new LinearLayout(this);
         head.setOrientation(LinearLayout.HORIZONTAL);
         head.setGravity(Gravity.CENTER_VERTICAL);
-        head.setPadding(pad, dp(12), pad, dp(8));
+        head.setPadding(pad, dp(Ui.S3), pad, dp(Ui.S2));
 
         TextView title = new TextView(this);
-        title.setText("ИСТОРИЯ");
+        title.setText("История");
         title.setTextColor(Theme.ACCENT_SOFT);
         title.setTextSize(Ui.T_TITLE);
-        title.setLetterSpacing(0.10f);
-        title.setTypeface(Typeface.create("sans-serif-medium", Typeface.NORMAL));
+        Ui.capTitle(title);
+        title.setTypeface(Ui.medium());
         head.addView(title, new LinearLayout.LayoutParams(0,
                 ViewGroup.LayoutParams.WRAP_CONTENT, 1f));
 
-        TextView close = new TextView(this);
-        close.setText("закрыть");
+        Button close = new Button(this);
+        close.setText("Закрыть");
+        close.setAllCaps(false);
         close.setTextColor(Theme.MUTED);
-        close.setTextSize(12);
-        close.setPadding(dp(8), dp(6), 0, dp(6));
+        close.setTextSize(Ui.T_CAPTION);
+        close.setBackground(null);
+        close.setPadding(dp(Ui.S3), 0, dp(Ui.S3), 0);
+        close.setMinHeight(dp(Ui.TOUCH));
+        close.setMinimumHeight(dp(Ui.TOUCH));
+        close.setMinWidth(dp(Ui.TOUCH));
+        close.setMinimumWidth(dp(Ui.TOUCH));
+        close.setContentDescription("Закрыть историю изменений");
         close.setOnClickListener(new View.OnClickListener() {
             @Override public void onClick(View v) { finish(); }
         });
@@ -76,7 +82,7 @@ public class ChangelogActivity extends Activity {
         ScrollView scroll = new ScrollView(this);
         LinearLayout box = new LinearLayout(this);
         box.setOrientation(LinearLayout.VERTICAL);
-        box.setPadding(pad, dp(10), pad, dp(24));
+        box.setPadding(pad, dp(Ui.S2), pad, dp(Ui.S4));
 
         for (int i = 0; i < Changelog.DAYS.length; i++) {
             box.addView(dayCard(Changelog.DAYS[i], i == 0));
@@ -93,14 +99,14 @@ public class ChangelogActivity extends Activity {
         LinearLayout card = new LinearLayout(this);
         card.setOrientation(LinearLayout.VERTICAL);
         GradientDrawable bg = new GradientDrawable();
-        bg.setCornerRadius(dp(20));
+        bg.setCornerRadius(dp(Ui.R_MEDIUM));
         bg.setColor(current ? Theme.SURFACE_HI : Theme.SURFACE);
         bg.setStroke(dp(1), current ? Theme.ACCENT : Theme.CARD_STROKE);
         card.setBackground(bg);
-        card.setPadding(dp(16), dp(14), dp(16), dp(14));
+        card.setPadding(dp(Ui.S3), dp(Ui.S3), dp(Ui.S3), dp(Ui.S3));
         LinearLayout.LayoutParams clp = new LinearLayout.LayoutParams(
                 ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT);
-        clp.bottomMargin = dp(12);
+        clp.bottomMargin = dp(Ui.S3);
         card.setLayoutParams(clp);
 
         // строка даты: слева дата, справа версии этой даты
@@ -109,10 +115,9 @@ public class ChangelogActivity extends Activity {
         top.setGravity(Gravity.CENTER_VERTICAL);
 
         TextView date = new TextView(this);
-        date.setText(day.date.toUpperCase());
+        date.setText(day.date);
         date.setTextColor(current ? Theme.ACCENT_SOFT : Theme.MUTED);
-        date.setTextSize(11);
-        date.setLetterSpacing(0.08f);
+        date.setTextSize(Ui.T_BODY);
         date.setTypeface(Ui.medium());
         top.addView(date, new LinearLayout.LayoutParams(0,
                 ViewGroup.LayoutParams.WRAP_CONTENT, 1f));
@@ -120,13 +125,13 @@ public class ChangelogActivity extends Activity {
         if (day.versions.length() > 0) {
             TextView chip = new TextView(this);
             chip.setText(day.versions);
-            chip.setTextColor(Theme.FAINT);
-            chip.setTextSize(10);
+            chip.setTextColor(Theme.MUTED);
+            chip.setTextSize(Ui.T_CAPTION);
             GradientDrawable cbg = new GradientDrawable();
-            cbg.setCornerRadius(dp(10));
+            cbg.setCornerRadius(dp(Ui.R_SMALL));
             cbg.setColor(Theme.CHIP);
             chip.setBackground(cbg);
-            chip.setPadding(dp(8), dp(3), dp(8), dp(3));
+            chip.setPadding(dp(Ui.S2), dp(Ui.S1), dp(Ui.S2), dp(Ui.S1));
             top.addView(chip);
         }
         card.addView(top);
@@ -136,23 +141,23 @@ public class ChangelogActivity extends Activity {
             row.setOrientation(LinearLayout.HORIZONTAL);
             LinearLayout.LayoutParams rlp = new LinearLayout.LayoutParams(
                     ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT);
-            rlp.topMargin = dp(9);
+            rlp.topMargin = dp(Ui.S2);
 
             View dot = new View(this);
             GradientDrawable dg = new GradientDrawable();
             dg.setShape(GradientDrawable.OVAL);
             dg.setColor(current ? Theme.ACCENT : Theme.ACCENT_DEEP);
             dot.setBackground(dg);
-            LinearLayout.LayoutParams dlp = new LinearLayout.LayoutParams(dp(5), dp(5));
-            dlp.topMargin = dp(7);
-            dlp.rightMargin = dp(9);
+            LinearLayout.LayoutParams dlp = new LinearLayout.LayoutParams(dp(6), dp(6));
+            dlp.topMargin = dp(8);
+            dlp.rightMargin = dp(Ui.S2);
             row.addView(dot, dlp);
 
             TextView text = new TextView(this);
             text.setText(item);
             text.setTextColor(Theme.DIM);
-            text.setTextSize(12.5f);
-            text.setLineSpacing(dp(3), 1f);
+            text.setTextSize(Ui.T_BODY);
+            text.setLineSpacing(dp(2), 1f);
             row.addView(text, new LinearLayout.LayoutParams(0,
                     ViewGroup.LayoutParams.WRAP_CONTENT, 1f));
 

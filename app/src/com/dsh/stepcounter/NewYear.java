@@ -6,9 +6,11 @@ import android.graphics.drawable.Drawable;
 /**
  * Новогодний ивент: адвент-календарь из 31 окошка и ёлка, которую игрок наряжает сам.
  *
- * Окошки открываются по датам: 1 декабря доступно первое, 2 декабря — два и так дальше,
- * с 31 декабря доступны все. Пропущенные дни не сгорают — их открывают в любой момент.
- * Даты не проверяются только в тестовых режимах (`PREF_FORCE_EVENT`, `PREF_MODE = 1`).
+ * Окошки открываются по датам: 1 декабря доступно первое, 2 декабря — два и так дальше.
+ * Пропущенные дни не сгорают — их можно открыть все сразу, в любом порядке
+ * (лимит «одно пропущенное в день» снят 20.12.2026 по слову владельца).
+ * Даты не проверяются только в тестовых режимах
+ * (`PREF_FORCE_EVENT`, `PREF_MODE = 1`).
  */
 public final class NewYear {
 
@@ -85,7 +87,45 @@ public final class NewYear {
         return (int) Math.min(DAYS, days);
     }
 
-    /** Можно ли сейчас открыть окошко дня. */
+    /** Номер сегодняшнего окошка (1–31) в декабре; 0 — сегодняшнего окна нет (январь/до старта). */
+    public static int todayWindow() {
+        java.util.Calendar c = java.util.Calendar.getInstance();
+        if (c.get(java.util.Calendar.MONTH) != java.util.Calendar.DECEMBER) return 0;
+        int d = c.get(java.util.Calendar.DAY_OF_MONTH);
+        return Math.max(1, Math.min(DAYS, d));
+    }
+
+    /** Убрать старую отметку догона (осталась с версий до 11.182; вместе со сбросом события). */
+    public static void clearOpenedToday(Context ctx) {
+        if (ctx == null) return;
+        Steps.prefs(ctx).edit().remove("nyAdventOpenedDay").apply();
+    }
+
+    /** Есть ли сейчас окошко, которое можно открыть. */
+    public static boolean hasOpenable(Context ctx, GameState game) {
+        if (datesIgnored(ctx)) return openedCount(game) < DAYS;
+        int avail = availableDays();
+        for (int day = 1; day <= avail; day++) {
+            if (!isOpen(game, day)) return true;
+        }
+        return false;
+    }
+
+    /** Есть ли пропущенные неоткрытые окошки (для подсказок). */
+    public static boolean hasMissed(Context ctx, GameState game) {
+        if (datesIgnored(ctx)) return false;
+        int avail = availableDays();
+        int today = todayWindow();
+        for (int day = 1; day <= avail; day++) {
+            if (day != today && !isOpen(game, day)) return true;
+        }
+        return false;
+    }
+
+    /**
+     * Можно ли сейчас открыть окошко. Доступны все окошки, чья дата уже пришла;
+     * пропущенные открываются сразу и в любом порядке (лимит снят 20.12.2026).
+     */
     public static boolean isAvailable(Context ctx, int day) {
         if (day < 1 || day > DAYS) return false;
         if (datesIgnored(ctx)) return true;
@@ -246,7 +286,7 @@ public final class NewYear {
     public static String giftText(int day) {
         switch (giftKind(day)) {
             case GIFT_SEED:
-                return "Семечко ляжет в инвентарь: посади его на грядку и полей десять раз — "
+                return "Семечко ляжет в сумку: посади его на грядку и полей десять раз — "
                         + "вырастет рождественская звезда.";
             case GIFT_HOE:
                 return "Садовый инструмент: убирает сорняки с грядки.";

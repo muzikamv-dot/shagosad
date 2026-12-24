@@ -105,14 +105,25 @@ public class AvatarView extends View {
         float rad = Math.min(w, h) / 2f * 0.89f;
         float in = rad * 0.63f;                      // рабочая зона персонажа
 
+        // Портрет центрируем по прозрачному окну рамки, а не по её квадрату:
+        // у «Игрушечной» окно смещено вниз на 0.040 стороны, и портрет
+        // прижимался к верху. Сама рамка остаётся на месте.
+        float portraitCx = cx, portraitCy = cy;
+        if (frame > 0) {
+            float[] shift = Shop.frameWindowShift(frame);
+            portraitCx += shift[0] * rad * 2f * Shop.FRAME_SCALE;
+            portraitCy += shift[1] * rad * 2f * Shop.FRAME_SCALE;
+        }
+        float offX = portraitCx - cx, offY = portraitCy - cy;
+
         int leaf = LEAF[palette];
         int face = FACE[palette];
         int hair = HAIR[palette];
 
         // фон значка — из темы, иначе в светлой теме под аватаром тёмно-зелёный круг
-        p.setShader(new RadialGradient(cx - rad * 0.25f, cy - rad * 0.45f, rad * 1.5f,
+        p.setShader(new RadialGradient(portraitCx - rad * 0.25f, portraitCy - rad * 0.45f, rad * 1.5f,
                 Theme.PANEL_TOP, Theme.PANEL_BOTTOM, Shader.TileMode.CLAMP));
-        c.drawCircle(cx, cy, rad * 0.84f, p);
+        c.drawCircle(portraitCx, portraitCy, rad * 0.84f, p);
         p.setShader(null);
 
         // готовый портрет с листа художника
@@ -120,6 +131,7 @@ public class AvatarView extends View {
             Bitmap art = avatarArt();
             if (art != null) {
                 c.save();
+                c.translate(offX, offY);
                 // С рамкой портрет не режем: картинка уже вырезана с прозрачным
                 // фоном, а её крайние точки (ушки енота, шляпы) доходят до 1.067
                 // полуширины — круг 0.63 r срезал им кончики. Без рамки (выбор
@@ -142,6 +154,7 @@ public class AvatarView extends View {
 
         if (photo != null) {
             c.save();
+            c.translate(offX, offY);
             Path circle = new Path();
             circle.addCircle(cx, cy, in, Path.Direction.CW);
             c.clipPath(circle);
@@ -156,6 +169,7 @@ public class AvatarView extends View {
 
         // всё содержимое обрезаем по кругу, чтобы не вылезало за значок
         c.save();
+        c.translate(offX, offY);
         Path clip = new Path();
         clip.addCircle(cx, cy, in * 1.01f, Path.Direction.CW);
         c.clipPath(clip);

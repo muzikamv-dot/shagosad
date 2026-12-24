@@ -18,7 +18,7 @@ import java.util.Locale;
  * цветов может быть сколько угодно: у каждого свой отрицательный номер, своя цена,
  * своё имя, пожелание и свой набор кадров `prefix_stage_01..10`.
  *
- * Номера: обычные виды 0…364, праздничный −1, редкие −2, −3, −4, −5.
+ * Номера: обычные виды 0…364, праздничный −1, редкие −2, −3, −4, −5, −6, −7.
  */
 public final class Rare {
 
@@ -33,9 +33,20 @@ public final class Rare {
      * В магазине не продаётся: семечко приходит подарком под ёлкой 1 января.
      */
     public static final int STAR = -5;
+    /**
+     * Февральская роза — пятый редкий цветок (18.12.2026).
+     * В магазине не продаётся: семечко приходит призом за 10 уровней игры «Танки» к 23 февраля.
+     */
+    public static final int FEB = -6;
+    /**
+     * Лилия Жар-птицы — шестой редкий цветок (21.12.2026).
+     * Двухмерный рисунок владельца: одиннадцать кадров роста вырезаны из листа,
+     * в магазине продаётся за 2000 очков.
+     */
+    public static final int FIRELILY = -7;
 
     /** Все редкие виды: порядок — порядок полки «необычные» в коллекции. */
-    static final int[] ALL = {MAGIC, DAWN, ICE, STAR};
+    static final int[] ALL = {MAGIC, DAWN, ICE, STAR, FEB, FIRELILY};
 
     /**
      * Сколько кадров у вида.
@@ -57,7 +68,8 @@ public final class Rare {
     private Rare() { }
 
     public static boolean isRare(int species) {
-        return species == MAGIC || species == DAWN || species == ICE || species == STAR;
+        return species == MAGIC || species == DAWN || species == ICE || species == STAR
+                || species == FEB || species == FIRELILY;
     }
 
     /**
@@ -66,7 +78,7 @@ public final class Rare {
      * (иначе семечко раздувается) — рост читается по самим кадрам.
      */
     public static boolean evenCanvas(int species) {
-        return species == ICE || species == STAR;
+        return species == ICE || species == STAR || species == FEB || species == FIRELILY;
     }
 
     /**
@@ -74,8 +86,8 @@ public final class Rare {
      * (так приходит рождественская звезда).
      */
     public static int price(int species) {
-        if (species == STAR) return 0;
-        if (species == ICE) return 2000;
+        if (species == STAR || species == FEB) return 0;
+        if (species == ICE || species == FIRELILY) return 2000;
         return 1000;
     }
 
@@ -85,6 +97,8 @@ public final class Rare {
     }
 
     public static String name(int species) {
+        if (species == FIRELILY) return "Лилия Жар-птицы";
+        if (species == FEB) return "Февральская роза";
         if (species == STAR) return "Рождественская звезда";
         if (species == ICE) return "Ледяная роза";
         if (species == DAWN) return "Цвятачёк розовой зари";
@@ -92,6 +106,12 @@ public final class Rare {
     }
 
     public static String wish(int species) {
+        if (species == FIRELILY) {
+            return "Пусть в твоём саду распускается чудо — яркое, как перо Жар-птицы.";
+        }
+        if (species == FEB) {
+            return "С 23 февраля! Пусть в саду и в жизни будет мир, тепло и много цветов.";
+        }
         if (species == STAR) {
             return "Пусть новый год принесёт тепло даже в самые снежные дни.";
         }
@@ -104,8 +124,10 @@ public final class Rare {
         return "Пусть в твоём саду случаются чудеса — маленькие, но настоящие.";
     }
 
-    /** Основа имён файлов: magic / dawn / ice / ny_star. */
+    /** Основа имён файлов: magic / dawn / ice / ny_star / feb / firelily. */
     private static String base(int species) {
+        if (species == FIRELILY) return "firelily";
+        if (species == FEB) return "feb";
         if (species == STAR) return "ny_star";
         if (species == ICE) return "ice";
         return species == DAWN ? "dawn" : "magic";
@@ -146,9 +168,15 @@ public final class Rare {
         return b;
     }
 
-    /** Второй вариант последнего кадра: лапки поросёнка в другой фазе (для болтания). */
+    /**
+     * Второй вариант последнего кадра для «болтания» лапок поросёнка.
+     * Две фазы одного рисунка есть только у Цвятачка розовой зари
+     * (dawn_stage_11 / dawn_stage_11b). Кадр feb_stage_11b — самостоятельный
+     * рисунок с сиянием, а не фаза движения: переключать его с основным каждые
+     * 0,4 с нельзя, иначе цветок мигает и скачет по размеру.
+     */
     public static Bitmap artAlt(Context ctx, int species) {
-        if (ctx == null || !isRare(species)) return null;
+        if (ctx == null || species != DAWN) return null;
         int key = species * 1000 + 111;
         Bitmap b = CACHE.get(key);
         if (b != null) return b;

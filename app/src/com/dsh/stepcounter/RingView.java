@@ -78,9 +78,19 @@ public class RingView extends View {
         tickHot.setStyle(Paint.Style.STROKE);
         tickHot.setStrokeWidth(2.4f * density);
         tickHot.setColor(Theme.ACCENT);
+        setContentDescription("Кольцо прогресса шагов");
     }
 
+    /**
+     * D-34: TalkBack читает кольцо как «Сегодня N шагов из цели M».
+     * Описание обновляем до раннего выхода: шаги могут измениться, даже когда
+     * доля нормы осталась прежней (например, обе величины уже выше цели).
+     */
     public void setProgress(int steps, int goal) {
+        int safeSteps = Math.max(0, steps);
+        int safeGoal = Math.max(1, goal);
+        setContentDescription("Сегодня " + CanvasA11y.num(safeSteps) + " "
+                + Ui.pluralWord(safeSteps) + " из цели " + CanvasA11y.num(safeGoal));
         float f = Math.max(0f, Math.min(1f, steps / (float) Math.max(1, goal)));
         if (Math.abs(f - target) < 0.0005f) return;
         target = f;

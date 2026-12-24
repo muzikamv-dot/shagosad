@@ -6,11 +6,20 @@ import android.graphics.Color;
 import android.graphics.LinearGradient;
 import android.graphics.Paint;
 import android.graphics.RadialGradient;
+import android.graphics.Rect;
 import android.graphics.RectF;
 import android.graphics.Shader;
 import android.graphics.Typeface;
+import android.os.Bundle;
 import android.view.MotionEvent;
 import android.view.View;
+import android.view.ViewParent;
+import android.view.accessibility.AccessibilityEvent;
+import android.view.accessibility.AccessibilityManager;
+import android.view.accessibility.AccessibilityNodeInfo;
+import android.view.accessibility.AccessibilityNodeProvider;
+import java.util.ArrayList;
+import java.util.Locale;
 
 /** Сад: один крупный цветок, стадии роста и букет собранных видов. */
 public class GardenView extends View {
@@ -30,10 +39,19 @@ public class GardenView extends View {
     private final RectF r = new RectF();
     private final RectF card = new RectF();
     private final RectF buttonRect = new RectF();
+    private final RectF waterRect = new RectF();
+    private final RectF bouquetRect = new RectF();
 
     private GameState game;
     private Listener listener;
     private float d;
+    private float sd;
+    /** D-34: TalkBack-узлы грядки, воды и кнопки действия. */
+    private CanvasA11y a11y;
+    /** D-15/D-37: прокрутка, если при крупном шрифте содержимое выше экрана. */
+    private float scrollY = 0f, maxScroll = 0f;
+    private float lastTouchY = 0f;
+    private boolean scrolling = false;
     /** Строка букета считается не каждый кадр, а при изменении числа открыток. */
     private String bouquetCache = "";
     private int bouquetCards = -1;
@@ -51,7 +69,70 @@ public class GardenView extends View {
     public GardenView(Context ctx) {
         super(ctx);
         d = getResources().getDisplayMetrics().density;
+        sd = getResources().getDisplayMetrics().scaledDensity;
         st.setStyle(Paint.Style.STROKE);
+        a11y = new CanvasA11y(this, new CanvasA11y.Source() {
+            @Override public int count() {
+                return game == null ? 0 : 4;
+            }
+
+            @Override public CharSequence label(int index) {
+                if (game == null) return "";
+                if (index == 0) return CanvasA11y.plain(plotLabel());
+                if (index == 1) return CanvasA11y.plain(waterLabel());
+                if (index == 3) return CanvasA11y.plain(bouquetText());
+                String action = actionTextForA11y();
+                if ("Собрать букет".equals(action)) {
+                    return "Собрать букет, удерживай 3 секунды";
+                }
+                return CanvasA11y.plain(action);
+            }
+
+            @Override public void bounds(int index, Rect out) {
+                RectF src;
+                if (index == 0) src = card;
+                else if (index == 1) src = waterRect;
+                else if (index == 2) src = buttonRect;
+                else src = bouquetRect;
+                out.set(Math.round(src.left), Math.round(src.top - scrollY),
+                        Math.round(src.right), Math.round(src.bottom - scrollY));
+            }
+
+            @Override public boolean clickable(int index) {
+                return index == 2 && game != null
+                        && !"Собрать букет".equals(actionTextForA11y());
+            }
+
+            @Override public boolean longClickable(int index) {
+                return index == 2 && game != null
+                        && "Собрать букет".equals(actionTextForA11y());
+            }
+
+            @Override public int hitTest(float x, float y) {
+                float contentY = y + scrollY;
+                RectF[] rects = {card, waterRect, buttonRect, bouquetRect};
+                for (int i = rects.length - 1; i >= 0; i--) {
+                    if (rects[i].contains(x, contentY)) return i;
+                }
+                return -1;
+            }
+
+            @Override public void click(int index) {
+                if (index == 2 && listener != null) listener.onTap();
+            }
+
+            @Override public void longClick(int index) {
+                if (index == 2 && listener != null) {
+                    // полное удержание «Собрать букет» приводит к тому же вызову
+                    listener.onCollected();
+                }
+            }
+
+            @Override public void ensureVisible(int index) {
+                revealNode(index);
+            }
+        });
+        setContentDescription("Сад");
     }
 
     // ---- небо живёт: светила двигаются, поэтому сцену обновляем раз в полминуты ----
@@ -77,7 +158,12 @@ public class GardenView extends View {
         super.onVisibilityChanged(changed, visibility);
         if (visibility == VISIBLE) invalidate();
     }
-    public void setGame(GameState g) { game = g; invalidate(); }
+    public void setGame(GameState g) {
+        game = g;
+        updateHostDescription();
+        invalidate();
+        if (a11y != null) a11y.notifyChanged();
+    }
     public void setListener(Listener l) { listener = l; }
 
     // ---- движение: пружинка растения и блёстки при сборе ----
@@ -348,9 +434,9 @@ public class GardenView extends View {
         for (GameState.Card c : game.cards) {
             if (c != null && c.species >= 0 && Season.key(c.date).equals(key)) now++;
         }
-        // купленные редкие семечки лежат в инвентаре и ждут посадки.
-        // «в инвентаре» из строки убрано: с ним строка не влезала в экран,
-        // а смысл и так ясен — семечки лежат в инвентаре.
+        // купленные редкие семечки лежат в сумке и ждут посадки.
+        // «в сумке» из строки убрано: с ним строка не влезала в экран,
+        // а смысл и так ясен — семечки лежат в сумке.
         String wait = seeds != 0 && !game.growingRare()
                     ? "редких семечек: " + seeds + " · " : "";
         bouquetCache = wait + "в букете " + game.bloomed.size() + " "
@@ -361,38 +447,215 @@ public class GardenView extends View {
         return bouquetCache;
     }
 
-    private void label(Canvas c, String s, float x, float y, float size, int color, Paint.Align align, boolean medium) {
-        tx.setTextSize(size * d);
+    private void configureTx(float sp, boolean medium) {
+        tx.setTextSize(sp * sd);
+        tx.setTypeface(Typeface.create(medium ? "sans-serif-medium" : "sans-serif", Typeface.NORMAL));
+    }
+
+    private float txH(float sp, boolean medium) {
+        configureTx(sp, medium);
+        Paint.FontMetrics fm = tx.getFontMetrics();
+        return fm.descent - fm.ascent;
+    }
+
+    private float txAsc(float sp, boolean medium) {
+        configureTx(sp, medium);
+        return tx.getFontMetrics().ascent;
+    }
+
+    private float txW(String s, float sp, boolean medium) {
+        configureTx(sp, medium);
+        return tx.measureText(s);
+    }
+
+    private float txLead(float sp, boolean medium) {
+        return Math.max(2f * d, 0.08f * sp * sd);
+    }
+
+    /** Разбивает строку по словам под ширину maxW, не уменьшая шрифт. */
+    private ArrayList<String> wrapTx(String s, float sp, boolean medium, float maxW) {
+        ArrayList<String> out = new ArrayList<>();
+        if (s == null || s.length() == 0) return out;
+        configureTx(sp, medium);
+        String[] words = s.split(" ");
+        StringBuilder cur = new StringBuilder();
+        for (int i = 0; i < words.length; i++) {
+            String w = words[i];
+            if (w.length() == 0) continue;
+            String trial = cur.length() == 0 ? w : cur.toString() + " " + w;
+            if (cur.length() == 0 || tx.measureText(trial) <= maxW) {
+                cur.setLength(0);
+                cur.append(trial);
+            } else {
+                out.add(cur.toString());
+                cur.setLength(0);
+                cur.append(w);
+            }
+        }
+        if (cur.length() > 0) out.add(cur.toString());
+        return out;
+    }
+
+    private float blockH(ArrayList<String> lines, float sp, boolean medium) {
+        if (lines == null || lines.isEmpty()) return 0f;
+        float h = txH(sp, medium);
+        float lead = txLead(sp, medium);
+        return lines.size() * h + (lines.size() - 1) * lead;
+    }
+
+    /** Рисует строку с базовой линией в y; размер в sp. */
+    private void label(Canvas c, String s, float x, float y, float sp, int color, Paint.Align align, boolean medium) {
+        configureTx(sp, medium);
         tx.setColor(color);
         tx.setTextAlign(align);
-        tx.setTypeface(Typeface.create(medium ? "sans-serif-medium" : "sans-serif", Typeface.NORMAL));
         c.drawText(s, x, y, tx);
     }
 
     /** Текст, центрированный по вертикали: базовая линия считается по метрикам. */
-    private void centered(Canvas c, String s, float cx, float cy, float size, int color, boolean medium) {
-        tx.setTextSize(size * d);
+    private void centered(Canvas c, String s, float cx, float cy, float sp, int color, boolean medium) {
+        configureTx(sp, medium);
         tx.setColor(color);
         tx.setTextAlign(Paint.Align.CENTER);
-        tx.setTypeface(Typeface.create(medium ? "sans-serif-medium" : "sans-serif", Typeface.NORMAL));
-        c.drawText(s, cx, Ui.baseline(tx, cy), tx);
+        Paint.FontMetrics fm = tx.getFontMetrics();
+        c.drawText(s, cx, cy - (fm.ascent + fm.descent) / 2f, tx);
     }
 
-    /**
-     * То же, но с подгонкой по ширине: если строка шире maxW, шрифт уменьшается.
-     * Строка про букет растёт с числами («в букете 1 234 цветка»), а до этого
-     * с подписью про редкие семечки она вылезала за края экрана.
-     */
-    private void centeredFit(Canvas c, String s, float cx, float cy, float size, int color, float maxW) {
-        float px = size * d;
-        tx.setTextSize(px);
-        float tw = tx.measureText(s);
-        if (tw > maxW && tw > 0f) px = Math.max(8f * d, px * maxW / tw);
-        tx.setTextSize(px);
+    /** Многострочный текст по центру: верх блока top, возвращает нижний край. */
+    private float drawLinesCentered(Canvas c, ArrayList<String> lines, float cx, float top,
+                                    float sp, int color, boolean medium) {
+        if (lines == null || lines.isEmpty()) return top;
+        configureTx(sp, medium);
         tx.setColor(color);
         tx.setTextAlign(Paint.Align.CENTER);
-        tx.setTypeface(Typeface.create("sans-serif", Typeface.NORMAL));
-        c.drawText(s, cx, Ui.baseline(tx, cy), tx);
+        float h = txH(sp, medium);
+        float asc = txAsc(sp, medium);
+        float lead = txLead(sp, medium);
+        float y = top;
+        for (int i = 0; i < lines.size(); i++) {
+            c.drawText(lines.get(i), cx, y - asc, tx);
+            y += h;
+            if (i < lines.size() - 1) y += lead;
+        }
+        return y;
+    }
+
+    // ---------------- доступность (D-34, D-35) ----------------
+
+    private String plotLabel() {
+        if (game == null) return "";
+        String state;
+        if (game.freezeActive()) {
+            state = "заморожено до полуночи";
+        } else if (game.withered) {
+            state = "цветок засох, нужна лопата";
+        } else if (game.weeds > 0) {
+            state = "сорняков " + game.weeds + ", нужна тяпка";
+        } else {
+            int species = game.species[0];
+            boolean known = (species >= 0 && species < Species.COUNT) || Rare.isRare(species);
+            if (!known) species = 0;
+            String name = game.growingRare()
+                    ? Rare.name(game.growingRareSpecies())
+                    : Species.FORM[Species.shape(species) % Species.FORM.length];
+            int stage = Math.max(0, Math.min(10, game.stage[0]));
+            state = name + ", стадия " + stage + " из 10";
+        }
+        return "Грядка 1: " + state;
+    }
+
+    private String waterLabel() {
+        if (game == null) return "";
+        int toNext = game.waterToNext();
+        String next = game.waterStopped()
+                ? "цветок засох, воды нет"
+                : "до следующей лейки " + CanvasA11y.num(toNext) + " " + Ui.pluralWord(toNext);
+        return "Вода: " + game.water + " "
+                + Ui.plural(game.water, "лейка", "лейки", "леек") + ", " + next;
+    }
+
+    private String actionTextForA11y() {
+        if (game == null) return "";
+        if (game.freezeActive()) return "Заморожено до полуночи";
+        if (game.withered) {
+            return game.shovels > 0 ? "Перекопать лопатой" : "Нужна лопата — посети магазин";
+        }
+        if (game.weeds > 0) {
+            return game.hoes > 0
+                    ? (game.weeds == 1 ? "Срезать сорняк тяпкой" : "Срезать сорняки: " + game.weeds)
+                    : "Нужна тяпка — посети магазин";
+        }
+        if (game.stage[0] >= GameState.STAGES) return "Собрать букет";
+        return game.water > 0 ? "Полить" : "Нужна вода · пройди " + Ui.steps(game.stepCost());
+    }
+
+    private void updateHostDescription() {
+        if (game == null) {
+            setContentDescription("Сад");
+            return;
+        }
+        setContentDescription("Сад. " + plotLabel() + ". " + actionTextForA11y()
+                + ". " + bouquetText());
+    }
+
+    private void revealNode(int index) {
+        RectF src;
+        if (index == 0) src = card;
+        else if (index == 1) src = waterRect;
+        else if (index == 2) src = buttonRect;
+        else src = bouquetRect;
+        if (src.isEmpty()) return;
+        float visible = getHeight();
+        float target = scrollY;
+        if (src.top < scrollY) target = src.top;
+        else if (src.bottom > scrollY + visible) target = src.bottom - visible;
+        target = Math.max(0f, Math.min(maxScroll, target));
+        if (Math.abs(target - scrollY) > 0.5f) {
+            scrollY = target;
+            invalidate();
+        }
+    }
+
+    @Override
+    public AccessibilityNodeProvider getAccessibilityNodeProvider() {
+        return a11y.provider();
+    }
+
+    @Override
+    protected boolean dispatchHoverEvent(MotionEvent event) {
+        if (a11y.dispatchHoverEvent(event)) return true;
+        return super.dispatchHoverEvent(event);
+    }
+
+    @Override
+    public void onInitializeAccessibilityNodeInfo(AccessibilityNodeInfo info) {
+        super.onInitializeAccessibilityNodeInfo(info);
+        if (maxScroll > 0.5f) {
+            info.setScrollable(true);
+            info.addAction(AccessibilityNodeInfo.ACTION_SCROLL_FORWARD);
+            info.addAction(AccessibilityNodeInfo.ACTION_SCROLL_BACKWARD);
+        }
+    }
+
+    @Override
+    public boolean performAccessibilityAction(int action, Bundle args) {
+        if (action == AccessibilityNodeInfo.ACTION_SCROLL_FORWARD) {
+            return scrollByA11y(getHeight() * 0.75f);
+        }
+        if (action == AccessibilityNodeInfo.ACTION_SCROLL_BACKWARD) {
+            return scrollByA11y(-getHeight() * 0.75f);
+        }
+        return super.performAccessibilityAction(action, args);
+    }
+
+    private boolean scrollByA11y(float delta) {
+        float old = scrollY;
+        scrollY = Math.max(0f, Math.min(maxScroll, scrollY + delta));
+        if (Math.abs(scrollY - old) > 0.01f) {
+            invalidate();
+            a11y.notifyChanged();
+            return true;
+        }
+        return false;
     }
 
     @Override
@@ -403,10 +666,124 @@ public class GardenView extends View {
         float w = getWidth(), h = getHeight();
         float pad = 18 * d;
 
-        // ---- вода ----
-        float ch = 78 * d;
-        LinearGradient wg = new LinearGradient(pad, pad, pad, pad + ch, Theme.PANEL_TOP, Theme.PANEL_BOTTOM, Shader.TileMode.CLAMP);
-        r.set(pad, pad, w - pad, pad + ch);
+        // ---- вода: высота карточки считается по строкам в sp (D-15) ----
+        String wLabel = "ВОДА";
+        String wNum = String.valueOf(game.water);
+        String wSuffix = Ui.plural(game.water, "лейка", "лейки", "леек");
+        int toNext = game.waterToNext();
+        String wRightLabel = game.waterStopped() ? "цветок засох"
+                : (game.waterHalved() ? "до лейки · сорняки" : "до лейки");
+        String wRightVal = game.waterStopped() ? "нет воды" : Ui.steps(toNext);
+        int wRightColor = game.waterStopped() ? Theme.MUTED : Theme.ACCENT_SOFT;
+        float wInner = 16 * d;
+        float wpL = pad + wInner;
+        float wpR = w - pad - wInner;
+        float wpW = Math.max(1f, wpR - wpL);
+        float hLabel9 = txH(9, false);
+        float hNum28 = txH(28, false);
+        float hSuffix11 = txH(11, false);
+        float hRightLabel = txH(9, false);
+        float hRightVal = txH(12, true);
+        float gapSmall = 4 * d;
+        float leftH = hLabel9 + gapSmall + Math.max(hNum28, hSuffix11);
+        float rightH = hRightLabel + gapSmall + hRightVal;
+        float leftW = Math.max(txW(wLabel, 9, false),
+                txW(wNum, 28, false) + 6 * d + txW(wSuffix, 11, false));
+        float rightW = Math.max(txW(wRightLabel, 9, false), txW(wRightVal, 12, true));
+        boolean waterSide = leftW + rightW + 16 * d <= wpW;
+        float waterPadV = 14 * d;
+        float waterH = waterPadV
+                + (waterSide ? Math.max(leftH, rightH) : leftH + 8 * d + rightH)
+                + waterPadV;
+        waterRect.set(pad, pad, w - pad, pad + waterH);
+
+        // ---- большая грядка ----
+        float cardTop = pad + waterH + 14 * d;
+        float captionMaxW = Math.max(1f, w - 2 * pad - 8 * d);
+        int stage = (canActive && stageBefore >= 0) ? stageBefore : game.stage[0];
+        // защита от данных из другой версии: неизвестный вид не должен ронять сад
+        int species = game.species[0];
+        boolean known = (species >= 0 && species < Species.COUNT) || Rare.isRare(species);
+        if (!known) species = 0;
+
+        String caption;
+        if (game.freezeActive()) {
+            caption = "";      // всё уже написано на льду, дублировать не нужно
+        } else if (game.withered) {
+            caption = "цветок засох · нужна лопата";
+        } else if (game.weeds > 0) {
+            caption = "сорняков: " + game.weeds + " · нужна тяпка";
+        } else {
+            String name = game.growingRare()
+                    ? Rare.name(game.growingRareSpecies())
+                    : Species.FORM[Species.shape(species) % Species.FORM.length];
+            caption = name + " · " + STAGE_NAMES[Math.min(10, stage)];
+        }
+        ArrayList<String> captionLines = wrapTx(caption, 11.5f, false, captionMaxW);
+        float captionH = blockH(captionLines, 11.5f, false);
+
+        // ---- кнопка-действие под карточкой ----
+        String action;
+        boolean ready;
+        if (game.freezeActive()) {
+            // пока лёд стоит, с цветком нельзя ничего: ни полить, ни собрать
+            action = "Заморожено до полуночи";
+            ready = false;
+        } else if (game.withered) {
+            action = game.shovels > 0
+                    ? "Перекопать лопатой"
+                    : "Нужна лопата — посети магазин";
+            ready = game.shovels > 0;
+        } else if (game.weeds > 0) {
+            action = game.hoes > 0
+                    ? (game.weeds == 1 ? "Срезать сорняк тяпкой" : "Срезать сорняки: " + game.weeds)
+                    : "Нужна тяпка — посети магазин";
+            ready = game.hoes > 0;
+        } else if (stage >= GameState.STAGES) {
+            action = "Собрать букет";
+            ready = true;
+        } else {
+            action = game.water > 0 ? "Полить" : "Нужна вода · пройди " + Ui.steps(game.stepCost());
+            ready = game.water > 0;
+        }
+        currentAction = action;
+        // «Нужна тяпка/лопата» — это призыв сходить в магазин, а не выключенная кнопка
+        shopAction = action.startsWith("Нужна тяпка") || action.startsWith("Нужна лопата");
+        float btnPadH = 16 * d;
+        float btnInnerW = Math.max(1f, w - 2 * pad - 16 * d - 2 * btnPadH);
+        ArrayList<String> btnLines = wrapTx(action, 14, true, btnInnerW);
+        float btnTextH = blockH(btnLines, 14, true);
+        float btnPadV = 14 * d;
+        float btnH = Math.max(48 * d, btnTextH + 2 * btnPadV);
+
+        // ---- тихая строка букета ----
+        ArrayList<String> bouquetLines = wrapTx(bouquetText(), 13, false,
+                Math.max(1f, w - 2 * pad - 6 * d));
+        float bouquetH = blockH(bouquetLines, 13, false);
+
+        float gapCardBtn = 16 * d;
+        float gapBtnBouquet = 14 * d;
+        float bottomPad = 14 * d;
+        // плашек букета больше нет: карточка растения занимает всю оставшуюся высоту,
+        // ниже неё отдельной кнопкой идёт действие, а под ним — тихий счётчик
+        float belowH = gapCardBtn + btnH + gapBtnBouquet + bouquetH + bottomPad;
+        float cardH = Math.min(h - cardTop - belowH, 620 * d);
+        if (cardH < 140 * d) cardH = 140 * d;
+        card.set(pad, cardTop, w - pad, cardTop + cardH);
+
+        // D-15/D-37: если при крупном шрифте всё же не помещается по высоте,
+        // сад прокручивается пальцем, а не обрезает нижние подписи
+        float contentH = cardTop + cardH + belowH;
+        maxScroll = Math.max(0f, contentH - h);
+        scrollY = Math.max(0f, Math.min(maxScroll, scrollY));
+
+        c.save();
+        c.translate(0f, -scrollY);
+
+        // ---- карточка воды ----
+        LinearGradient wg = new LinearGradient(pad, pad, pad, pad + waterH,
+                Theme.PANEL_TOP, Theme.PANEL_BOTTOM, Shader.TileMode.CLAMP);
+        r.set(waterRect);
         p.setStyle(Paint.Style.FILL);
         p.setShader(wg);
         c.drawRoundRect(r, 26 * d, 26 * d, p);
@@ -414,26 +791,25 @@ public class GardenView extends View {
         st.setColor(Theme.CARD_STROKE); st.setStrokeWidth(1 * d);
         c.drawRoundRect(r, 26 * d, 26 * d, st);
 
-        label(c, "ВОДА", pad + 20 * d, pad + 24 * d, 9, Theme.FAINT, Paint.Align.LEFT, false);
-        String wv = String.valueOf(game.water);
-        tx.setTextSize(28 * d); tx.setColor(Theme.TEXT);
-        tx.setTextAlign(Paint.Align.LEFT);
-        tx.setTypeface(Typeface.create("sans-serif-light", Typeface.NORMAL));
-        c.drawText(wv, pad + 20 * d, pad + 60 * d, tx);
-        label(c, Ui.plural(game.water, "лейка", "лейки", "леек"), pad + 26 * d + tx.measureText(wv), pad + 60 * d, 11, Theme.MUTED, Paint.Align.LEFT, false);
-
-        int toNext = game.waterToNext();
-        label(c, game.waterStopped() ? "цветок засох" : (game.waterHalved() ? "до лейки · сорняки" : "до лейки"),
-                w - pad - 20 * d, pad + 28 * d, 9, Theme.FAINT, Paint.Align.RIGHT, false);
-        label(c, game.waterStopped() ? "нет воды" : Ui.steps(toNext), w - pad - 20 * d, pad + 54 * d, 12,
-                game.waterStopped() ? Theme.MUTED : Theme.ACCENT_SOFT, Paint.Align.RIGHT, true);
-
-        // ---- большая грядка ----
-        float cardTop = pad + ch + 14 * d;
-        // плашек букета больше нет: карточка растения занимает всю оставшуюся высоту,
-        // ниже неё отдельной кнопкой идёт действие, а под ним — тихий счётчик
-        float cardH = Math.max(240 * d, Math.min(h - cardTop - 112 * d, 620 * d));
-        card.set(pad, cardTop, w - pad, cardTop + cardH);
+        float wTop = pad + waterPadV;
+        label(c, wLabel, wpL, wTop - txAsc(9, false), 9, Theme.FAINT, Paint.Align.LEFT, false);
+        float leftRowTop = wTop + hLabel9 + gapSmall;
+        float numBaseline = leftRowTop - txAsc(28, false);
+        label(c, wNum, wpL, numBaseline, 28, Theme.TEXT, Paint.Align.LEFT, false);
+        label(c, wSuffix, wpL + txW(wNum, 28, false) + 6 * d, numBaseline, 11,
+                Theme.MUTED, Paint.Align.LEFT, false);
+        if (waterSide) {
+            label(c, wRightLabel, wpR, wTop - txAsc(9, false), 9, Theme.FAINT,
+                    Paint.Align.RIGHT, false);
+            label(c, wRightVal, wpR, wTop + hRightLabel + gapSmall - txAsc(12, true), 12,
+                    wRightColor, Paint.Align.RIGHT, true);
+        } else {
+            float rTop = wTop + leftH + 8 * d;
+            label(c, wRightLabel, wpR, rTop - txAsc(9, false), 9, Theme.FAINT,
+                    Paint.Align.RIGHT, false);
+            label(c, wRightVal, wpR, rTop + hRightLabel + gapSmall - txAsc(12, true), 12,
+                    wRightColor, Paint.Align.RIGHT, true);
+        }
 
         r.set(card);
         // Сцена внутри карточки: небо по высоте солнца, светила на своих местах,
@@ -452,16 +828,18 @@ public class GardenView extends View {
 
         // Кнопка вынесена из карточки: цветок больше не поджимается её полосой,
         // а действие читается как отдельная кнопка, а не как надпись на картинке.
-        float labelY = cardTop + cardH - 22 * d;
-        float plantBottom = labelY - 16 * d;
         float plantTop = cardTop + 34 * d;
-
-        int stage = (canActive && stageBefore >= 0) ? stageBefore : game.stage[0];
-        // защита от данных из другой версии: неизвестный вид не должен ронять сад
-        int species = game.species[0];
-        boolean known = (species >= 0 && species < Species.COUNT) || Rare.isRare(species);
-        if (!known) species = 0;
-        float fsize = Math.min(Math.max(60 * d, plantBottom - plantTop),
+        float captionTop = 0f;
+        float plantBottom;
+        if (captionLines.isEmpty()) {
+            float labelY = cardTop + cardH - 16 * d;
+            plantBottom = labelY - 12 * d;
+        } else {
+            float captionBottom = cardTop + cardH - 10 * d;
+            captionTop = captionBottom - captionH;
+            plantBottom = captionTop - 10 * d;
+        }
+        float fsize = Math.min(Math.max(20 * d, plantBottom - plantTop),
                 Math.min((w - pad * 2) * 0.86f, cardH * 0.78f));
 
         // Параметрический цветок: стебель-кривая, листья на узлах, лепестки кольцами
@@ -501,7 +879,8 @@ public class GardenView extends View {
             float mw = mh * Rare.aspect();
             r.set(w / 2f - mw / 2f, plantBottom - mh, w / 2f + mw / 2f, plantBottom);
             if (rareStage >= 10) {
-                // последняя стадия: поросёнок «болтает» лапками — два кадра туда-обратно
+                // последняя стадия: у зари поросёнок «болтает» лапками — два кадра туда-обратно;
+                // у остальных редких цветов второго такого кадра нет (artAlt вернёт null)
                 android.graphics.Bitmap b = Rare.art(getContext(), rareSpecies, rareStage);
                 if (((int) (time * 2.4f) & 1) == 1) {
                     android.graphics.Bitmap alt = Rare.artAlt(getContext(), rareSpecies);
@@ -554,64 +933,32 @@ public class GardenView extends View {
         // заморозка садовником: лёд поверх грядки до полуночи
         if (game.freezeActive()) drawFreeze(c, card, d);
 
-        // подпись
-        String caption;
-        if (game.freezeActive()) {
-            caption = "";      // всё уже написано на льду, дублировать не нужно
-        } else if (game.withered) {
-            caption = "цветок засох · нужна лопата";
-        } else if (game.weeds > 0) {
-            caption = "сорняков: " + game.weeds + " · нужна тяпка";
-        } else {
-            String name = game.growingRare()
-                    ? Rare.name(game.growingRareSpecies())
-                    : Species.FORM[Species.shape(species) % Species.FORM.length];
-            caption = name + " · " + STAGE_NAMES[Math.min(10, stage)];
-        }
-        // подпись лежит на тёмной траве — ей нужен светлый цвет в любую погоду
-        centered(c, caption, w / 2f, labelY, 11.5f,
+        // подпись (с переносом; цвет — от состояния грядки)
+        drawLinesCentered(c, captionLines, w / 2f, captionTop, 11.5f,
                 game.plotBlocked() ? Theme.GOLD : Theme.MUTED, false);
 
         if (canActive) drawCan(c, w, plantBottom, System.currentTimeMillis());
 
         // кнопка-действие под карточкой
-        String action;
-        boolean ready;
-        if (game.freezeActive()) {
-            // пока лёд стоит, с цветком нельзя ничего: ни полить, ни собрать
-            action = "Заморожено до полуночи";
-            ready = false;
-        } else if (game.withered) {
-            action = game.shovels > 0
-                    ? "Перекопать лопатой"
-                    : "Нужна лопата — посети магазин";
-            ready = game.shovels > 0;
-        } else if (game.weeds > 0) {
-            action = game.hoes > 0
-                    ? (game.weeds == 1 ? "Срезать сорняк тяпкой" : "Срезать сорняки: " + game.weeds)
-                    : "Нужна тяпка — посети магазин";
-            ready = game.hoes > 0;
-        } else if (stage >= GameState.STAGES) {
-            action = "Собрать букет";
-            ready = true;
-        } else {
-            action = game.water > 0 ? "Полить" : "Нужна вода · пройди " + Ui.steps(game.stepCost());
-            ready = game.water > 0;
-        }
-        currentAction = action;
-        float btnTop = cardTop + cardH + 16 * d;
-        float btnBottom = btnTop + 52 * d;
+        float btnTop = cardTop + cardH + gapCardBtn;
+        float btnBottom = btnTop + btnH;
         buttonRect.set(pad + 8 * d, btnTop, w - pad - 8 * d, btnBottom);
         p.setStyle(Paint.Style.FILL);
-        p.setColor(ready ? Theme.ACCENT : Theme.ACTION_OFF);
+        p.setColor(shopAction ? Theme.GOLD : (ready ? Theme.ACCENT : Theme.ACTION_OFF));
         c.drawRoundRect(buttonRect, 26 * d, 26 * d, p);
         String btnText = action;
         if (holding && "Собрать букет".equals(action)) {
             long left = Math.max(0, (HOLD_MS - (System.currentTimeMillis() - holdStart) + 999) / 1000);
             btnText = "Держи… " + left + " с";
         }
-        centered(c, btnText, w / 2f, (btnTop + btnBottom) / 2f, 14,
-                ready ? Theme.ON_ACCENT : Theme.MUTED, true);
+        ArrayList<String> curBtnLines = btnText.equals(action)
+                ? btnLines : wrapTx(btnText, 14, true, btnInnerW);
+        float curBtnH = blockH(curBtnLines, 14, true);
+        int btnTextColor = shopAction
+                ? (Theme.isLight() ? android.graphics.Color.WHITE : Theme.ON_ACCENT)
+                : (ready ? Theme.ON_ACCENT : Theme.MUTED);
+        drawLinesCentered(c, curBtnLines, w / 2f, btnTop + (btnH - curBtnH) / 2f, 14,
+                btnTextColor, true);
 
         // удержание «Собрать букет»: полоса обегает КРАЙ КАРТОЧКИ с цветком —
         // за три секунды ровно один круг
@@ -658,8 +1005,10 @@ public class GardenView extends View {
         // ---- счётчик букета ----
         // Раньше здесь была сетка из 12 плашек с точками: они выглядели нажимаемыми,
         // показывали 12 из 365 и ничего не объясняли. Осталась одна тихая строка.
-        centeredFit(c, bouquetText(),
-                w / 2f, btnBottom + 26 * d, 11, Theme.FAINT, w - 2 * pad - 6 * d);
+        float bouquetTop = btnBottom + gapBtnBouquet;
+        bouquetRect.set(pad, bouquetTop, w - pad, bouquetTop + Math.max(1f, bouquetH));
+        drawLinesCentered(c, bouquetLines, w / 2f, bouquetTop, 13,
+                Theme.FAINT, false);
 
         // блёстки поверх всего
         if (!sparks.isEmpty()) {
@@ -678,6 +1027,8 @@ public class GardenView extends View {
             p.setAlpha(255);
         }
 
+        c.restore();
+
         // ветер: перерисовываем ~30 кадров/с, только пока сад реально на экране
         if (isShown() && hasWindowFocus()) postInvalidateDelayed(33);
     }
@@ -695,6 +1046,8 @@ public class GardenView extends View {
     private boolean holding = false;
     private boolean holdDone = false;
     private String currentAction = "";
+    /** Кнопка ведёт в магазин за инструментом: должна выглядеть активной. */
+    private boolean shopAction = false;
 
     /**
      * Пока палец держат — каждые 50 мс перерисовываем и проверяем прогресс.
@@ -724,12 +1077,29 @@ public class GardenView extends View {
             case MotionEvent.ACTION_DOWN:
                 downX = e.getX();
                 downY = e.getY();
+                lastTouchY = downY;
+                scrolling = false;
+                // координаты содержимого: при прокрутке палец касается сдвинутой сцены
+                float contentY = downY + scrollY;
                 // кнопка и полоса под карточкой: нажимается и кнопка, и чуть вокруг,
                 // чтобы палец не промахивался между карточкой и подписью
-                boolean lower = downY >= card.top + card.height() - 8 * d
-                        && downY <= buttonRect.bottom + 24 * d;
-                pressed = card.contains(downX, downY) || buttonRect.contains(downX, downY) || lower;
-                boolean collectZone = buttonRect.contains(downX, downY) || card.contains(downX, downY);
+                boolean lower = contentY >= card.top + card.height() - 8 * d
+                        && contentY <= buttonRect.bottom + 24 * d;
+                pressed = card.contains(downX, contentY)
+                        || buttonRect.contains(downX, contentY) || lower;
+                boolean collectZone = buttonRect.contains(downX, contentY)
+                        || card.contains(downX, contentY);
+                // Только сама кнопка действия забирает жест себе: иначе лёгкое
+                // дрожание пальца при поливе переключало вкладку. По остальной
+                // странице сада свайп должен работать как раньше.
+                boolean onButton = downX >= buttonRect.left - 8 * d
+                        && downX <= buttonRect.right + 8 * d
+                        && contentY >= buttonRect.top - 8 * d
+                        && contentY <= buttonRect.bottom + 8 * d;
+                if (onButton) {
+                    android.view.ViewParent par = getParent();
+                    if (par != null) par.requestDisallowInterceptTouchEvent(true);
+                }
                 if (collectZone && "Собрать букет".equals(currentAction)) {
                     // сбор букета требует удержания 3 секунды
                     holding = true;
@@ -740,7 +1110,7 @@ public class GardenView extends View {
                     invalidate();
                     return true;
                 }
-                return pressed;
+                return pressed || maxScroll > 0f;
             case MotionEvent.ACTION_MOVE:
                 if (holding) {
                     if (Math.abs(e.getX() - downX) > slop || Math.abs(e.getY() - downY) > slop) {
@@ -751,18 +1121,38 @@ public class GardenView extends View {
                     }
                     return true;
                 }
-                if (pressed
-                        && (Math.abs(e.getX() - downX) > slop || Math.abs(e.getY() - downY) > slop)) {
+                float mx = Math.abs(e.getX() - downX);
+                float my = Math.abs(e.getY() - downY);
+                if (pressed && (mx > slop || my > slop)) {
                     pressed = false;   // это свайп или прокрутка, а не нажатие
+                }
+                if (maxScroll > 0f) {
+                    if (!scrolling && my > slop && my > mx) scrolling = true;
+                    if (scrolling) {
+                        float dy = lastTouchY - e.getY();
+                        lastTouchY = e.getY();
+                        scrollY = Math.max(0f, Math.min(maxScroll, scrollY + dy));
+                        invalidate();
+                    }
                 }
                 return true;
             case MotionEvent.ACTION_UP:
+                {
+                    android.view.ViewParent par = getParent();
+                    if (par != null) par.requestDisallowInterceptTouchEvent(false);
+                }
                 if (holding || holdDone) {
                     holding = false;
                     holdDone = false;
                     pressed = false;
                     removeCallbacks(holdTick);   // отпустил раньше времени — прогресс сброшен
                     invalidate();
+                    return true;
+                }
+                if (scrolling) {
+                    scrolling = false;
+                    pressed = false;
+                    if (a11y != null) a11y.notifyChanged();
                     return true;
                 }
                 if ("Собрать букет".equals(currentAction)) {
@@ -778,9 +1168,14 @@ public class GardenView extends View {
                 if (tap && listener != null) listener.onTap();
                 return true;
             case MotionEvent.ACTION_CANCEL:
+                {
+                    android.view.ViewParent par = getParent();
+                    if (par != null) par.requestDisallowInterceptTouchEvent(false);
+                }
                 holding = false;
                 holdDone = false;
                 pressed = false;       // родитель перехватил жест под свайп
+                scrolling = false;
                 removeCallbacks(holdTick);
                 return true;
         }
@@ -873,6 +1268,9 @@ public class GardenView extends View {
                 26 * d, 26 * d, android.graphics.Path.Direction.CW);
         c.clipPath(clip);
 
+        String title = "ЗАМОРОЖЕНО";
+        String sub = "до полуночи · завтра шаги ×2";
+
         android.graphics.Bitmap art = freezeArt();
         if (art != null) {
             float side = Math.max(area.width(), area.height());
@@ -883,8 +1281,16 @@ public class GardenView extends View {
             c.drawBitmap(art, null, dst, ap);
 
             // подпись внизу на полупрозрачной плашке: на картинке там лёд и сапоги,
-            // а лицо садовника под текстом закрывать нельзя
-            float plateH = 54 * d;
+            // а лицо садовника под текстом закрывать нельзя.
+            // D-15: размеры в sp, подпись переносится, плашка растёт по строкам.
+            float maxW = Math.max(1f, (area.right - area.left) - 28 * d - 24 * d);
+            ArrayList<String> titleLines = wrapTx(title, 13, true, maxW);
+            ArrayList<String> subLines = wrapTx(sub, 10, false, maxW);
+            float titleH = blockH(titleLines, 13, true);
+            float subH = blockH(subLines, 10, false);
+            float gapT = 6 * d;
+            float padV = 8 * d;
+            float plateH = padV + titleH + gapT + subH + padV;
             float plateTop = area.bottom - plateH - 16 * d;
             RectF plate = new RectF(area.left + 14 * d, plateTop,
                     area.right - 14 * d, plateTop + plateH);
@@ -892,17 +1298,12 @@ public class GardenView extends View {
             pp.setColor(0xB30B2233);
             c.drawRoundRect(plate, 16 * d, 16 * d, pp);
 
-            Paint tp = new Paint(Paint.ANTI_ALIAS_FLAG);
-            tp.setTextAlign(Paint.Align.CENTER);
-            tp.setTypeface(Typeface.create("sans-serif-medium", Typeface.NORMAL));
-            tp.setColor(0xFFEAF7FF);
-            tp.setTextSize(13 * d);
-            c.drawText("ЗАМОРОЖЕНО", plate.centerX(), plateTop + 22 * d, tp);
-            tp.setTypeface(Typeface.create("sans-serif", Typeface.NORMAL));
-            tp.setTextSize(10 * d);
-            tp.setColor(0xFFBEE3F6);
-            c.drawText("до полуночи · завтра шаги ×2", plate.centerX(),
-                    plateTop + 40 * d, tp);
+            float textTop = plateTop + padV;
+            drawLinesCentered(c, titleLines, plate.centerX(), textTop, 13,
+                    0xFFEAF7FF, true);
+            textTop += titleH + gapT;
+            drawLinesCentered(c, subLines, plate.centerX(), textTop, 10,
+                    0xFFBEE3F6, false);
             c.restore();
             return;
         }
@@ -934,16 +1335,17 @@ public class GardenView extends View {
             }
         }
 
-        Paint tp = new Paint(Paint.ANTI_ALIAS_FLAG);
-        tp.setTextAlign(Paint.Align.CENTER);
-        tp.setTypeface(Typeface.create("sans-serif-medium", Typeface.NORMAL));
-        tp.setColor(0xFF123A52);
-        tp.setTextSize(13 * d);
-        c.drawText("ЗАМОРОЖЕНО", area.centerX(), area.centerY() - 4 * d, tp);
-        tp.setTypeface(Typeface.create("sans-serif", Typeface.NORMAL));
-        tp.setTextSize(10.5f * d);
-        tp.setColor(0xDD15485F);
-        c.drawText("до полуночи · завтра шаги ×2", area.centerX(), area.centerY() + 14 * d, tp);
+        float maxW = Math.max(1f, (area.right - area.left) - 28 * d);
+        ArrayList<String> titleLines = wrapTx(title, 13, true, maxW);
+        ArrayList<String> subLines = wrapTx(sub, 10.5f, false, maxW);
+        float titleH = blockH(titleLines, 13, true);
+        float gapT = 6 * d;
+        float subH = blockH(subLines, 10.5f, false);
+        float textTop = area.centerY() - (titleH + gapT + subH) / 2f;
+        drawLinesCentered(c, titleLines, area.centerX(), textTop, 13,
+                0xFF123A52, true);
+        drawLinesCentered(c, subLines, area.centerX(), textTop + titleH + gapT, 10.5f,
+                0xDD15485F, false);
         c.restore();
     }
 
@@ -1071,5 +1473,222 @@ public class GardenView extends View {
                 c.drawCircle(cx + dx, baseY + dy, (2.2f + 1.4f * (i % 3)) * d, g);
             }
         }
+    }
+}
+
+/**
+ * Доступность Canvas-экранов (D-34, D-35) на платформенных средствах.
+ *
+ * AndroidX в проекте нет, поэтому ExploreByTouchHelper недоступен: вместо него
+ * маленький собственный помощник на View.AccessibilityNodeProvider,
+ * createAccessibilityNodeInfo и performAction. Каждый нарисованный элемент
+ * (грядка, задание, день календаря, клетка коллекции, столбик графика) —
+ * виртуальный узел с именем, границами, состоянием и действием. Класс живёт
+ * в этом файле, чтобы не заводить новый файл вне зоны задачи.
+ */
+final class CanvasA11y {
+
+    /** Что нужно знать помощнику о содержимом конкретного экрана. */
+    static abstract class Source {
+        abstract int count();
+        abstract CharSequence label(int index);
+        /** Границы узла в координатах view. */
+        abstract void bounds(int index, Rect out);
+
+        boolean clickable(int index) { return false; }
+        boolean longClickable(int index) { return false; }
+        boolean selected(int index) { return false; }
+
+        int hitTest(float x, float y) {
+            Rect r = new Rect();
+            for (int i = count() - 1; i >= 0; i--) {
+                bounds(i, r);
+                if (r.contains((int) x, (int) y)) return i;
+            }
+            return -1;
+        }
+
+        void click(int index) { }
+        void longClick(int index) { }
+        /** Прокрутить view, чтобы узел попал в видимую область. */
+        void ensureVisible(int index) { }
+    }
+
+    private final View host;
+    private final Source source;
+    private final String pkg;
+    private int focusedId = -1;
+    private int hoveredId = -1;
+    private final AccessibilityNodeProvider provider;
+
+    CanvasA11y(View host, Source source) {
+        this.host = host;
+        this.source = source;
+        this.pkg = host.getContext().getPackageName();
+        this.provider = new AccessibilityNodeProvider() {
+            @Override public AccessibilityNodeInfo createAccessibilityNodeInfo(int virtualViewId) {
+                if (virtualViewId == AccessibilityNodeProvider.HOST_VIEW_ID) {
+                    return createHostNode();
+                }
+                if (virtualViewId < 0 || virtualViewId >= CanvasA11y.this.source.count()) return null;
+                return createChildNode(virtualViewId);
+            }
+
+            @Override public boolean performAction(int virtualViewId, int action, Bundle args) {
+                if (virtualViewId == AccessibilityNodeProvider.HOST_VIEW_ID) {
+                    return host.performAccessibilityAction(action, args);
+                }
+                if (virtualViewId < 0 || virtualViewId >= CanvasA11y.this.source.count()) return false;
+                return performNodeAction(virtualViewId, action);
+            }
+        };
+    }
+
+    AccessibilityNodeProvider provider() {
+        return provider;
+    }
+
+    private AccessibilityNodeInfo createHostNode() {
+        AccessibilityNodeInfo info = AccessibilityNodeInfo.obtain(host);
+        host.onInitializeAccessibilityNodeInfo(info);
+        info.setSource(host);
+        info.setPackageName(pkg);
+        int n = source.count();
+        for (int i = 0; i < n; i++) info.addChild(host, i);
+        return info;
+    }
+
+    private AccessibilityNodeInfo createChildNode(int id) {
+        AccessibilityNodeInfo info = AccessibilityNodeInfo.obtain();
+        info.setSource(host, id);
+        info.setParent(host);
+        info.setPackageName(pkg);
+        info.setClassName(View.class.getName());
+        info.setContentDescription(source.label(id));
+        info.setEnabled(host.isEnabled());
+        info.setFocusable(true);
+        info.setVisibleToUser(host.isShown());
+        boolean click = source.clickable(id);
+        boolean longClick = source.longClickable(id);
+        info.setClickable(click);
+        info.setLongClickable(longClick);
+        info.setSelected(source.selected(id));
+        if (click) info.addAction(AccessibilityNodeInfo.ACTION_CLICK);
+        if (longClick) info.addAction(AccessibilityNodeInfo.ACTION_LONG_CLICK);
+        if (focusedId == id) {
+            info.setAccessibilityFocused(true);
+            info.addAction(AccessibilityNodeInfo.ACTION_CLEAR_ACCESSIBILITY_FOCUS);
+        } else {
+            info.addAction(AccessibilityNodeInfo.ACTION_ACCESSIBILITY_FOCUS);
+        }
+        Rect bounds = new Rect();
+        source.bounds(id, bounds);
+        info.setBoundsInParent(bounds);
+        int[] loc = new int[2];
+        host.getLocationOnScreen(loc);
+        Rect screen = new Rect(bounds);
+        screen.offset(loc[0], loc[1]);
+        info.setBoundsInScreen(screen);
+        return info;
+    }
+
+    private boolean performNodeAction(int id, int action) {
+        switch (action) {
+            case AccessibilityNodeInfo.ACTION_CLICK:
+                if (!source.clickable(id)) return false;
+                source.click(id);
+                sendEvent(id, AccessibilityEvent.TYPE_VIEW_CLICKED);
+                return true;
+            case AccessibilityNodeInfo.ACTION_LONG_CLICK:
+                if (!source.longClickable(id)) return false;
+                source.longClick(id);
+                sendEvent(id, AccessibilityEvent.TYPE_VIEW_LONG_CLICKED);
+                return true;
+            case AccessibilityNodeInfo.ACTION_ACCESSIBILITY_FOCUS:
+                if (focusedId == id) return true;
+                if (focusedId >= 0) {
+                    sendEvent(focusedId, AccessibilityEvent.TYPE_VIEW_ACCESSIBILITY_FOCUS_CLEARED);
+                }
+                source.ensureVisible(id);
+                focusedId = id;
+                host.invalidate();
+                sendEvent(id, AccessibilityEvent.TYPE_VIEW_ACCESSIBILITY_FOCUSED);
+                return true;
+            case AccessibilityNodeInfo.ACTION_CLEAR_ACCESSIBILITY_FOCUS:
+                if (focusedId != id) return false;
+                focusedId = -1;
+                host.invalidate();
+                sendEvent(id, AccessibilityEvent.TYPE_VIEW_ACCESSIBILITY_FOCUS_CLEARED);
+                return true;
+            default:
+                return false;
+        }
+    }
+
+    /** Обход пальцем при включённом TalkBack: фокус на элемент под пальцем. */
+    boolean dispatchHoverEvent(MotionEvent event) {
+        AccessibilityManager am = (AccessibilityManager) host.getContext()
+                .getSystemService(Context.ACCESSIBILITY_SERVICE);
+        if (am == null || !am.isEnabled() || !am.isTouchExplorationEnabled()) return false;
+        int action = event.getActionMasked();
+        if (action == MotionEvent.ACTION_HOVER_ENTER || action == MotionEvent.ACTION_HOVER_MOVE) {
+            int id = source.hitTest(event.getX(), event.getY());
+            updateHovered(id);
+            return id != -1;
+        }
+        if (action == MotionEvent.ACTION_HOVER_EXIT) {
+            if (hoveredId != -1) {
+                updateHovered(-1);
+                return true;
+            }
+        }
+        return false;
+    }
+
+    private void updateHovered(int id) {
+        if (hoveredId == id) return;
+        int old = hoveredId;
+        hoveredId = id;
+        if (id >= 0) sendEvent(id, AccessibilityEvent.TYPE_VIEW_HOVER_ENTER);
+        if (old >= 0) sendEvent(old, AccessibilityEvent.TYPE_VIEW_HOVER_EXIT);
+    }
+
+    private void sendEvent(int id, int type) {
+        if (id < 0) return;
+        ViewParent parent = host.getParent();
+        if (parent == null) return;
+        AccessibilityEvent ev = AccessibilityEvent.obtain(type);
+        ev.setPackageName(pkg);
+        ev.setClassName(View.class.getName());
+        ev.setContentDescription(source.label(id));
+        ev.setEnabled(host.isEnabled());
+        ev.setSource(host, id);
+        parent.requestSendAccessibilityEvent(host, ev);
+    }
+
+    /** Сообщить TalkBack, что содержимое экрана пересчитано. */
+    void notifyChanged() {
+        AccessibilityManager am = (AccessibilityManager) host.getContext()
+                .getSystemService(Context.ACCESSIBILITY_SERVICE);
+        if (am == null || !am.isEnabled()) return;
+        ViewParent parent = host.getParent();
+        if (parent == null) return;
+        AccessibilityEvent ev = AccessibilityEvent.obtain(
+                AccessibilityEvent.TYPE_WINDOW_CONTENT_CHANGED);
+        ev.setContentChangeTypes(AccessibilityEvent.CONTENT_CHANGE_TYPE_SUBTREE);
+        ev.setPackageName(pkg);
+        ev.setClassName(host.getClass().getName());
+        ev.setSource(host);
+        parent.requestSendAccessibilityEvent(host, ev);
+    }
+
+    /** Число с обычными пробелами между разрядами: TalkBack читает его как число. */
+    static String num(int value) {
+        return String.format(Locale.US, "%,d", value).replace(',', ' ');
+    }
+
+    /** Тонкие пробелы Ui.num заменяем обычными: так TalkBack читает фразу ровнее. */
+    static String plain(String s) {
+        return s == null ? "" : s.replace('\u2009', ' ');
     }
 }

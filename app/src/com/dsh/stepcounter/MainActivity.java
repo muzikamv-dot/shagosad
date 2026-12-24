@@ -13,6 +13,8 @@ import android.graphics.BitmapFactory;
 import android.graphics.Color;
 import android.graphics.Typeface;
 import android.graphics.drawable.GradientDrawable;
+import android.media.AudioAttributes;
+import android.media.SoundPool;
 import android.net.Uri;
 import android.os.Build;
 import android.os.Bundle;
@@ -55,10 +57,12 @@ public class MainActivity extends Activity {
 
 
     private static final int REQ_PERMS = 100;
+    /** Пришёл запрос открыть окно идущего ивента «Танки» (после награды). */
+    public static final String EXTRA_OPEN_TANK_EVENT = "open_tank_event";
 
     private TextView headerTitle;
     private SwipeFrameLayout container;
-    private LinearLayout stepsPage;
+    private View stepsPage;
     private GardenView garden;
     private QuestsView quests;
     private ScrollView profilePage;
@@ -69,7 +73,7 @@ public class MainActivity extends Activity {
     private Button goalButton;
     private Button shopButton, herbButton, bagButton, achButton;
 
-    private TextView headerTime, headerSub;
+    private TextView headerSub;
     private ScrollView eventPage;
     private LinearLayout eventBox;
     private final android.os.Handler clockHandler =
@@ -104,6 +108,7 @@ public class MainActivity extends Activity {
     private Button batteryButton;
     private Button manualButton;
     private TextView cardWater, cardStreak, nextLeek;
+    private LinearLayout nextLeekRow;
     private CountUp waterCount, pointsCount;
 
     private LinearLayout nav;
@@ -114,8 +119,10 @@ public class MainActivity extends Activity {
     private GameState game;
     private View lastPage;
     private LinearLayout pageDots;
+    /** R-06: пятая вкладка «События» видна только с анонса (сезон, афиша или живое событие). */
+    private boolean eventTabVisible;
     private int tab = 0;
-    private final String[] TITLES = {"ШАГОСАД", "САД", "ЗАДАНИЯ", "ПРОФИЛЬ", "ИВЕНТЫ"};
+    private final String[] TITLES = {"ШагоСад", "Сад", "Задания", "Профиль", "События"};
 
     private final Handler ui = new Handler(Looper.getMainLooper());
     private volatile boolean syncing = false;
@@ -134,7 +141,12 @@ public class MainActivity extends Activity {
             finish();
             return;
         }
+        // проверка каналов — раньше первой отправки счёта: пока человек
+        // смотрит на сад, приложение уже знает, жив ли основной адрес
+        Social.probeChannels(getApplicationContext());
         game = GameState.load(this);
+        normalizeTankProgress();
+        clearOldTankTabOverrides();
         game.ensureIdentity();
         game.repairMidnightSteps(this);
         // счётчик цветов появился позже коллекции: подхватываем уже открытые виды,
@@ -145,6 +157,13 @@ public class MainActivity extends Activity {
         }
 
         loadAvatar();
+        if (game.recoveredFromBackup) {
+            Toast.makeText(this, "Сад восстановлен из последней резервной копии",
+                    Toast.LENGTH_LONG).show();
+        } else if (game.recoveryFailed) {
+            Toast.makeText(this, "Файл сада повреждён — повреждённая копия сохранена отдельно. "
+                    + "Прогресс из неё прочитать не удалось.", Toast.LENGTH_LONG).show();
+        }
         if (game.wasReset) {
             getSharedPreferences(Steps.PREFS, MODE_PRIVATE).edit()
                     .putInt("manual_steps", 0).putString("manual_day", Steps.today()).apply();
@@ -186,8 +205,50 @@ public class MainActivity extends Activity {
             startActivity(new Intent(this, OnboardingActivity.class));
         }
         showTab(0);
-    
+        handleOpenTankEvent(getIntent());
 }
+
+    @Override
+    protected void onNewIntent(Intent intent) {
+        super.onNewIntent(intent);
+        setIntent(intent);
+        handleOpenTankEvent(intent);
+    }
+
+    /** Убираем тестовые переключатели старой вкладки «Танки»: ивенты идут по датам. */
+    private void clearOldTankTabOverrides() {
+        SharedPreferences sp = getSharedPreferences(Steps.PREFS, MODE_PRIVATE);
+        if (sp.getBoolean("tank_tab_removed", false)) return;
+        sp.edit()
+                .putBoolean("tank_tab_removed", true)
+                .putInt(TankEvent.PREF_MODE, 0)
+                .remove(TankEvent.PREF_FORCE_PROMO)
+                .putInt(NewYear.PREF_MODE, 0)
+                .remove(NewYear.PREF_FORCE_EVENT)
+                .remove(NewYear.PREF_FORCE_PROMO)
+                .apply();
+    }
+
+    /** После полного прохождения «Танков» прогресс для нового захода начинается с 1 уровня. */
+    private void normalizeTankProgress() {
+        if (game != null && game.tankLevel >= TankEvent.LEVELS) {
+            // 10 уровней пройдены — награда точно выдана; прогресс для нового захода с 1-го
+            if (!game.tankCard) game.awardTank();
+            game.tankLevel = 0;
+            game.save(this);
+        }
+    }
+
+    /** Открыть вкладку «События» с окном идущего ивента «Танки». */
+    private void handleOpenTankEvent(Intent intent) {
+        if (intent == null || !intent.getBooleanExtra(EXTRA_OPEN_TANK_EVENT, false)) return;
+        intent.removeExtra(EXTRA_OPEN_TANK_EVENT);
+        rebuildEvents();
+        updateEventTabVisibility();
+        if (eventTabVisible) {
+            showTab(4);
+        }
+    }
 
     @Override
     protected void onResume() {
@@ -197,6 +258,7 @@ public class MainActivity extends Activity {
         ensureMidnightPermissions();
         // настройки могли изменить состояние игры — перечитываем файл
         game = GameState.load(this);
+        normalizeTankProgress();
         if (garden != null) garden.setGame(game);
         if (quests != null) quests.setGame(game);
         resumed = true;
@@ -204,7 +266,8 @@ public class MainActivity extends Activity {
         // пропущенные дни проверяем при каждом возврате: сорняки и засыхание
         if (game.checkMissedDays(this)) game.save(this);
         refreshAll();
-        rebuildEvents();   // вкладка ивентов зависит от даты и тестового флага
+        rebuildEvents();   // вкладка событий зависит от даты и тестового флага
+        updateEventTabVisibility();
         runSync();
         // Перерегистрируем живой слушатель на каждом возврате: после выдачи
         // разрешения старый объект датчика мог остаться, но слушатель — нет.
@@ -244,14 +307,15 @@ public class MainActivity extends Activity {
     // ---------------- каркас ----------------
 
     private View buildUi() {
-        final int pad = dp(16);
+        final int pad = dp(Ui.SCREEN_PAD);
 
         LinearLayout root = new LinearLayout(this);
         root.setOrientation(LinearLayout.VERTICAL);
-        root.setClipChildren(false);
-        root.setBackground(new GradientDrawable(GradientDrawable.Orientation.TL_BR,
-                new int[]{Theme.BG_TOP, Theme.BG_BOTTOM,
-                           Theme.BG_BOTTOM}));
+        // Страницы вкладок не должны рисоваться поверх шапки и уходить под
+        // системную строку: содержимое прокручиваемого профиля/событий режется
+        // по области контейнера под шапкой (владелец, 15.12.2026).
+        root.setClipChildren(true);
+        root.setBackgroundColor(Theme.BG_TOP);
 
         root.setOnApplyWindowInsetsListener(new View.OnApplyWindowInsetsListener() {
             @Override public WindowInsets onApplyWindowInsets(View v, WindowInsets insets) {
@@ -260,57 +324,59 @@ public class MainActivity extends Activity {
             }
         });
 
-        // шапка
+        // шапка: при крупном системном шрифте дата уходит на вторую строку,
+        // чтобы название профиля/настроек не ломалось посреди слова.
+        boolean bigFont = getResources().getConfiguration().fontScale >= 1.5f;
         LinearLayout header = new LinearLayout(this);
-        header.setOrientation(LinearLayout.HORIZONTAL);
-        header.setGravity(Gravity.CENTER_VERTICAL);
+        header.setOrientation(bigFont ? LinearLayout.VERTICAL : LinearLayout.HORIZONTAL);
+        header.setGravity(bigFont ? Gravity.START : Gravity.CENTER_VERTICAL);
         header.setPadding(pad, dp(14), pad, dp(6));
 
         headerTitle = new TextView(this);
         headerTitle.setText(TITLES[0]);
-        headerTitle.setTextColor(Theme.ACCENT_SOFT);
+        headerTitle.setTextColor(Theme.TEXT);
         headerTitle.setTextSize(Ui.T_TITLE);
-        headerTitle.setLetterSpacing(0.10f);
-        headerTitle.setTypeface(Typeface.create("sans-serif-medium", Typeface.NORMAL));
-        headerTitle.setMaxLines(1);
-        headerTitle.setEllipsize(android.text.TextUtils.TruncateAt.END);
-        headerTitle.setAutoSizeTextTypeUniformWithConfiguration(
-                11, 20, 1, TypedValue.COMPLEX_UNIT_SP);
-        header.addView(headerTitle, new LinearLayout.LayoutParams(0,
-                ViewGroup.LayoutParams.WRAP_CONTENT, 1f));
-
-        // Шапка справа: время, под ним дата и город (город приходит из погоды).
-        LinearLayout when = new LinearLayout(this);
-        when.setOrientation(LinearLayout.VERTICAL);
-        when.setGravity(Gravity.END);
-
-        headerTime = new TextView(this);
-        headerTime.setTextColor(Theme.ACCENT_SOFT);
-        headerTime.setTextSize(15);
-        headerTime.setTypeface(Typeface.create("sans-serif-medium", Typeface.NORMAL));
-        headerTime.setGravity(Gravity.END);
-        when.addView(headerTime);
-
-        headerSub = new TextView(this);
-        headerSub.setTextColor(Theme.MUTED);
-        headerSub.setTextSize(10.5f);
-        headerSub.setGravity(Gravity.END);
-        headerSub.setMaxLines(1);
-        headerSub.setEllipsize(android.text.TextUtils.TruncateAt.END);
-        when.addView(headerSub);
-
-        header.addView(when);
-        updateClock();
+        headerTitle.setTypeface(Ui.medium());
+        // D-14: длинные названия переносятся по словам, без автоужатия до 11 sp.
+        headerTitle.setMaxLines(2);
 
         GearView gear = new GearView(this);
-        gear.setOnClickListener(new View.OnClickListener() {
-            @Override public void onClick(View v) {
-                startActivity(new Intent(MainActivity.this, SettingsActivity.class));
-            }
-        });
-        LinearLayout.LayoutParams glp = new LinearLayout.LayoutParams(dp(30), dp(30));
-        glp.leftMargin = dp(12);
-        header.addView(gear, glp);
+        View gearBtn = Ui.iconButton(this, gear, 24, "Настройки",
+                new View.OnClickListener() {
+                    @Override public void onClick(View v) {
+                        startActivity(new Intent(MainActivity.this, SettingsActivity.class));
+                    }
+                });
+        LinearLayout.LayoutParams glp = new LinearLayout.LayoutParams(dp(Ui.TOUCH), dp(Ui.TOUCH));
+        glp.leftMargin = dp(Ui.S2);
+
+        // Шапка справа: дата и город (время уже есть в системной строке — D-25).
+        headerSub = new TextView(this);
+        headerSub.setTextColor(Theme.MUTED);
+        headerSub.setTextSize(Ui.T_CAPTION);
+        headerSub.setGravity(bigFont ? Gravity.START : Gravity.END);
+        headerSub.setMaxLines(2);
+
+        if (bigFont) {
+            LinearLayout top = new LinearLayout(this);
+            top.setOrientation(LinearLayout.HORIZONTAL);
+            top.setGravity(Gravity.CENTER_VERTICAL);
+            top.addView(headerTitle, new LinearLayout.LayoutParams(0,
+                    ViewGroup.LayoutParams.WRAP_CONTENT, 1f));
+            top.addView(gearBtn, glp);
+            header.addView(top, new LinearLayout.LayoutParams(
+                    ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT));
+            LinearLayout.LayoutParams hsp = new LinearLayout.LayoutParams(
+                    ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT);
+            hsp.topMargin = dp(4);
+            header.addView(headerSub, hsp);
+        } else {
+            header.addView(headerTitle, new LinearLayout.LayoutParams(0,
+                    ViewGroup.LayoutParams.WRAP_CONTENT, 1f));
+            header.addView(headerSub);
+            header.addView(gearBtn, glp);
+        }
+        updateClock();
         root.addView(header);
 
         root.addView(Ui.divider(this));
@@ -321,13 +387,20 @@ public class MainActivity extends Activity {
             @Override public void onSwipe(int direction) {
                 int next = tab + (direction < 0 ? 1 : -1);
                 if (next < 0 || next >= TITLES.length) return;
+                if (next == 4 && !eventTabVisible) return;
                 showTab(next, direction);
             }
         });
         root.addView(container, new LinearLayout.LayoutParams(
                 ViewGroup.LayoutParams.MATCH_PARENT, 0, 1f));
 
-        stepsPage = buildStepsPage();
+        // D-28: на 320 dp и при крупном шрифте главная прокручивается,
+        // а на обычном экране fillViewport сохраняет распорку и нижнюю карточку.
+        ScrollView stepsScroll = new ScrollView(this);
+        stepsScroll.setFillViewport(true);
+        stepsScroll.addView(buildStepsPage(), new FrameLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT));
+        stepsPage = stepsScroll;
         garden = new GardenView(this);
         garden.setGame(game);
         garden.setListener(new GardenView.Listener() {
@@ -428,38 +501,19 @@ public class MainActivity extends Activity {
         container.addView(achPage, new FrameLayout.LayoutParams(
                 ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT));
 
-        pageDots = new LinearLayout(this);
-        pageDots.setOrientation(LinearLayout.HORIZONTAL);
-        pageDots.setGravity(Gravity.CENTER);
-        LinearLayout.LayoutParams dotsLp = new LinearLayout.LayoutParams(
-                ViewGroup.LayoutParams.MATCH_PARENT, dp(14));
-        dotsLp.topMargin = dp(6);
-        for (int i = 0; i < TITLES.length; i++) {
-            View dot = new View(this);
-            GradientDrawable dg = new GradientDrawable();
-            dg.setShape(GradientDrawable.OVAL);
-            dg.setColor(Theme.STROKE);
-            dot.setBackground(dg);
-            LinearLayout.LayoutParams p = new LinearLayout.LayoutParams(dp(5), dp(5));
-            p.leftMargin = dp(3);
-            p.rightMargin = dp(3);
-            pageDots.addView(dot, p);
-        }
-        root.addView(pageDots, dotsLp);
-
+        // D-25: ряд точек над меню убран — он дублировал подсветку вкладок.
         root.addView(Ui.divider(this));
         nav = buildNav();
         root.addView(nav, new LinearLayout.LayoutParams(
-                ViewGroup.LayoutParams.MATCH_PARENT, dp(70)));
+                ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT));
 
         return root;
     }
 
     /** Время, дата и город в шапке. Город берём из погоды, если он уже известен. */
     private void updateClock() {
-        if (headerTime == null) return;
+        if (headerSub == null) return;
         Date now = new Date();
-        headerTime.setText(new SimpleDateFormat("HH:mm", new Locale("ru")).format(now));
         String date = new SimpleDateFormat("d MMMM", new Locale("ru")).format(now);
         String city = Weather.city(this);
         headerSub.setText(city.isEmpty() ? date : date + " · " + city);
@@ -486,16 +540,19 @@ public class MainActivity extends Activity {
         LinearLayout bar = new LinearLayout(this);
         bar.setOrientation(LinearLayout.HORIZONTAL);
         bar.setBackgroundColor(Theme.NAV);
-        // по 8dp сверху и снизу: подсветка вкладки не прилипает к разделителю
-        bar.setPadding(dp(6), dp(8), dp(6), dp(8));
+        // D-28: на 320 dp пять подписей 14 sp помещаются, только если
+        // не тратить ширину на боковые поля панели.
+        bar.setPadding(0, dp(8), 0, dp(8));
 
-        String[] names = {"Шаги", "Сад", "Задания", "Профиль", "Ивенты"};
+        String[] names = {"Шаги", "Сад", "Задания", "Профиль", "События"};
         for (int i = 0; i < names.length; i++) {
             final int index = i;
             LinearLayout item = new LinearLayout(this);
             item.setOrientation(LinearLayout.VERTICAL);
             item.setGravity(Gravity.CENTER);
-            item.setPadding(dp(4), dp(4), dp(4), dp(4));
+            item.setPadding(dp(2), dp(4), dp(2), dp(4));
+            // D-16: границы округляются вниз на доли dp — подстраховываем 48 dp.
+            item.setMinimumHeight(dp(Ui.TOUCH));
             item.setOnClickListener(new View.OnClickListener() {
                 @Override public void onClick(View v) { showTab(index); }
             });
@@ -506,20 +563,19 @@ public class MainActivity extends Activity {
             ilp.bottomMargin = dp(3);
             item.addView(icon, ilp);
 
+            // D-13, D-14: подпись 14 sp без автоужимания до 8 sp.
+            item.setContentDescription(names[i]);
             TextView label = new TextView(this);
             label.setText(names[i]);
-            // «Достижения» длиннее прежних «Наград»: даём подписи ужиматься,
-            // иначе на крупном системном шрифте она обрезается
-            label.setTextSize(10.5f);
-            if (Build.VERSION.SDK_INT >= 26) {
-                label.setAutoSizeTextTypeUniformWithConfiguration(
-                        8, 11, 1, TypedValue.COMPLEX_UNIT_SP);
-            }
+            label.setTextSize(Ui.T_CAPTION);
             // без этого TextView добавляет шрифтовые поля сверху и снизу,
             // и подпись визуально «висит» ниже иконки
             label.setIncludeFontPadding(false);
             label.setGravity(Gravity.CENTER);
-            label.setMaxLines(1);
+            // D-37: при 200% подпись переносится на две строки, а не обрезается.
+            label.setSingleLine(false);
+            label.setMaxLines(2);
+            label.setEllipsize(null);
             label.setTextColor(Theme.FAINT);
             // на всю ширину колонки: тогда текст центрируется ровно в ней,
             // а не гуляет на пиксель из-за wrap_content
@@ -527,18 +583,39 @@ public class MainActivity extends Activity {
                     ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT));
 
             bar.addView(item, new LinearLayout.LayoutParams(0,
-                    ViewGroup.LayoutParams.MATCH_PARENT, 1f));
+                    ViewGroup.LayoutParams.WRAP_CONTENT, 1f));
 
             navItems.add(item);
             navIcons.add(icon);
             navLabels.add(label);
         }
+        eventTabVisible = shouldShowEventsTab();
+        navItems.get(4).setVisibility(eventTabVisible ? View.VISIBLE : View.GONE);
         return bar;
+    }
+
+    /** R-06: «События» показываем с анонса — афиша, сезон или идущее событие. */
+    private boolean shouldShowEventsTab() {
+        // Между праздниками здесь «Стражи сезонов», а после февральского ивента — постоянно.
+        return SeasonMatchEvent.available(this) || NewYear.active(this) || NewYear.promoActive(this)
+                || Event.active(this) || TankEvent.active(this) || TankEvent.promoActive(this);
+    }
+
+    private void updateEventTabVisibility() {
+        boolean show = shouldShowEventsTab();
+        if (show == eventTabVisible) return;
+        eventTabVisible = show;
+        if (navItems.size() > 4) {
+            navItems.get(4).setVisibility(show ? View.VISIBLE : View.GONE);
+        }
+        if (!show && tab == 4) showTab(0);
     }
 
     private void showTab(int index) { showTab(index, 0); }
 
     private void showTab(int index, int dir) {
+        // R-06: скрытую вкладку «События» нельзя открыть ни тапом, ни свайпом.
+        if (index == 4 && !eventTabVisible) return;
         if (tab != index) Haptics.tap(this);
         tab = index;
         stepsPage.setVisibility(index == 0 ? View.VISIBLE : View.GONE);
@@ -557,8 +634,14 @@ public class MainActivity extends Activity {
             // иначе тёмные плашки висят под всеми пятью пунктами
             dg.setColor(on ? Theme.SURFACE : Theme.BG_TOP);
             navItems.get(i).setBackground(dg);
+            navItems.get(i).setSelected(on);
+            // D-35, D-36: состояние вкладки читается словами и для TalkBack,
+            // а не только цветом.
+            navItems.get(i).setContentDescription(on
+                    ? navLabels.get(i).getText() + ", выбрано"
+                    : String.valueOf(navLabels.get(i).getText()));
             navIcons.get(i).setActive(on);
-            navLabels.get(i).setTextColor(on ? Theme.ACCENT_SOFT : Theme.FAINT);
+            navLabels.get(i).setTextColor(on ? Theme.ACCENT_SOFT : Theme.MUTED);
         }
 
         if (index == 0) refreshWaterCard();
@@ -610,18 +693,6 @@ public class MainActivity extends Activity {
         }
         lastPage = page;
 
-        if (pageDots != null) {
-            for (int i = 0; i < pageDots.getChildCount(); i++) {
-                View dot = pageDots.getChildAt(i);
-                boolean on = i == index;
-                GradientDrawable dg = new GradientDrawable();
-                dg.setShape(GradientDrawable.OVAL);
-                dg.setColor(on ? Theme.ACCENT : Theme.STROKE);
-                dot.setBackground(dg);
-                dot.animate().scaleX(on ? 1.5f : 1f).scaleY(on ? 1.5f : 1f)
-                        .setDuration(180).start();
-            }
-        }
     }
 
     // ---------------- вкладка шагов ----------------
@@ -676,7 +747,8 @@ public class MainActivity extends Activity {
         stepsView.setTextColor(Theme.TEXT);
         stepsView.setTextSize(52);
         stepsView.setIncludeFontPadding(false);
-        stepsView.setTypeface(Typeface.create("sans-serif-thin", Typeface.NORMAL));
+        // D-11: тонкое начертание убрано, цифры кольца — medium.
+        stepsView.setTypeface(Ui.medium());
         stepsView.setGravity(Gravity.CENTER);
         stepsView.setTextAlignment(TextView.TEXT_ALIGNMENT_CENTER);
         // десятки тысяч шагов не должны вылезать за круг: размер подбирается сам,
@@ -692,7 +764,7 @@ public class MainActivity extends Activity {
         goalView = new TextView(this);
         goalView.setText("из 10 000 шагов");
         goalView.setTextColor(Theme.MUTED);
-        goalView.setTextSize(12);
+        goalView.setTextSize(Ui.T_CAPTION);
         goalView.setGravity(Gravity.CENTER);
         goalView.setTextAlignment(TextView.TEXT_ALIGNMENT_CENTER);
         // ширина по тексту: иначе в приближении строка «из … · ×2» переносится,
@@ -706,7 +778,7 @@ public class MainActivity extends Activity {
         // тем, кто пришёл за шагомером, это нужно сразу, а места почти не занимает
         subView = new TextView(this);
         subView.setTextColor(Theme.FAINT);
-        subView.setTextSize(10.5f);
+        subView.setTextSize(Ui.T_CAPTION);
         // строка может вырасти до «км · мин · ккал» — подбираем размер сами
         subView.setSingleLine(false);
         subView.setGravity(Gravity.CENTER);
@@ -718,7 +790,7 @@ public class MainActivity extends Activity {
         numbers.addView(subView, svlp);
 
         pill = new TextView(this);
-        pill.setTextSize(12.5f);
+        pill.setTextSize(Ui.T_CAPTION);
         pill.setTypeface(Ui.medium());
         pill.setTextColor(Theme.ACCENT_SOFT);
         pill.setGravity(Gravity.CENTER);
@@ -729,22 +801,46 @@ public class MainActivity extends Activity {
         plp.topMargin = dp(10);
         page.addView(pill, plp);
 
-        // график: заголовок слева, переключатель диапазона справа
+        // D-28/D-37: на узком экране (320 dp) и при крупном шрифте заголовок
+        // и переключатель диапазона — в два ряда, иначе слово «График» ломается.
+        // На обычном экране остаётся прежняя строка в одну линию.
+        final boolean bigFont = getResources().getConfiguration().fontScale >= 1.5f;
+        final boolean stackHead = bigFont
+                || getResources().getConfiguration().screenWidthDp < 340;
         LinearLayout chartHead = new LinearLayout(this);
-        chartHead.setOrientation(LinearLayout.HORIZONTAL);
-        chartHead.setGravity(Gravity.CENTER_VERTICAL);
+        chartHead.setOrientation(stackHead ? LinearLayout.VERTICAL : LinearLayout.HORIZONTAL);
+        chartHead.setGravity(stackHead ? Gravity.START : Gravity.CENTER_VERTICAL);
         LinearLayout.LayoutParams chl = new LinearLayout.LayoutParams(
                 ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT);
         chl.topMargin = dp(12);
         page.addView(chartHead, chl);
 
         TextView weekTitle = new TextView(this);
-        weekTitle.setText("ГРАФИК");
+        weekTitle.setText("График");
         weekTitle.setTextColor(Theme.FAINT);
         weekTitle.setTextSize(Ui.T_CAPS);
-        weekTitle.setLetterSpacing(0.10f);
-        chartHead.addView(weekTitle, new LinearLayout.LayoutParams(0,
-                ViewGroup.LayoutParams.WRAP_CONTENT, 1f));
+        if (stackHead) {
+            chartHead.addView(weekTitle, new LinearLayout.LayoutParams(
+                    ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT));
+        } else {
+            chartHead.addView(weekTitle, new LinearLayout.LayoutParams(0,
+                    ViewGroup.LayoutParams.WRAP_CONTENT, 1f));
+        }
+
+        LinearLayout rangeRow = new LinearLayout(this);
+        // D-37: при 200% три диапазона не помещаются в строку — столбиком.
+        rangeRow.setOrientation(bigFont ? LinearLayout.VERTICAL : LinearLayout.HORIZONTAL);
+        rangeRow.setGravity(bigFont ? Gravity.START : (Gravity.END | Gravity.CENTER_VERTICAL));
+        LinearLayout.LayoutParams rrow;
+        if (stackHead) {
+            rrow = new LinearLayout.LayoutParams(
+                    ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT);
+            rrow.topMargin = dp(Ui.S2);
+        } else {
+            rrow = new LinearLayout.LayoutParams(
+                    ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT);
+        }
+        chartHead.addView(rangeRow, rrow);
 
         final int[] ranges = {7, 30, 90};
         final String[] rangeNames = {"7 дней", "30 дней", "90 дней"};
@@ -753,17 +849,30 @@ public class MainActivity extends Activity {
             final int days = ranges[i];
             TextView tab = new TextView(this);
             tab.setText(rangeNames[i]);
-            tab.setTextSize(11);
+            tab.setTextSize(Ui.T_CAPTION);
             tab.setTypeface(Ui.medium());
             tab.setGravity(Gravity.CENTER);
-            tab.setPadding(dp(9), dp(3), dp(9), dp(3));
+            tab.setPadding(dp(12), dp(10), dp(12), dp(10));
+            // D-16: цель касания не меньше 48 dp, зазор 8 dp.
+            tab.setMinHeight(dp(Ui.TOUCH));
+            tab.setMinimumHeight(dp(Ui.TOUCH));
+            tab.setMinWidth(dp(Ui.TOUCH));
+            tab.setMinimumWidth(dp(Ui.TOUCH));
+            tab.setContentDescription(rangeNames[i]);
             GradientDrawable tbg = new GradientDrawable();
-            tbg.setCornerRadius(dp(9));
+            tbg.setCornerRadius(dp(Ui.R_LARGE));
             tbg.setColor(Theme.SURFACE_HI);
             tab.setBackground(tbg);
-            LinearLayout.LayoutParams tlp = new LinearLayout.LayoutParams(
-                    ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT);
-            if (i > 0) tlp.leftMargin = dp(6);
+            LinearLayout.LayoutParams tlp;
+            if (bigFont) {
+                tlp = new LinearLayout.LayoutParams(
+                        ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT);
+                if (i > 0) tlp.topMargin = dp(Ui.GAP);
+            } else {
+                tlp = new LinearLayout.LayoutParams(
+                        ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT);
+                if (i > 0) tlp.leftMargin = dp(Ui.GAP);
+            }
             tab.setOnClickListener(new View.OnClickListener() {
                 @Override public void onClick(View v) {
                     if (histRange == days) return;
@@ -772,7 +881,7 @@ public class MainActivity extends Activity {
                     updateHistory(totalSteps());
                 }
             });
-            chartHead.addView(tab, tlp);
+            rangeRow.addView(tab, tlp);
             rangeTabs.add(tab);
         }
         histRange = 7;
@@ -787,21 +896,41 @@ public class MainActivity extends Activity {
         historyHint = new TextView(this);
         historyHint.setText("График появится, когда наберётся пара дней.");
         historyHint.setTextColor(Theme.FAINT);
-        historyHint.setTextSize(10);
+        historyHint.setTextSize(Ui.T_CAPTION);
         historyHint.setGravity(Gravity.CENTER);
         historyHint.setTextAlignment(TextView.TEXT_ALIGNMENT_CENTER);
         page.addView(historyHint, new LinearLayout.LayoutParams(
                 ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT));
 
-        // «до лейки» раньше жило только в саду — теперь видно и здесь
+        // «до лейки» раньше жило только в саду — теперь видно и здесь.
+        // Это настоящая строка-кнопка: высота 48 dp, скруглённая подложка и
+        // шеврон, чтобы переход в сад читался и глазами, и под пальцем.
+        nextLeekRow = new LinearLayout(this);
+        nextLeekRow.setOrientation(LinearLayout.HORIZONTAL);
+        nextLeekRow.setGravity(Gravity.CENTER_VERTICAL);
+        nextLeekRow.setMinimumHeight(dp(Ui.TOUCH));
+        nextLeekRow.setClickable(true);
+        nextLeekRow.setFocusable(true);
+        GradientDrawable nlb = new GradientDrawable();
+        nlb.setColor(Theme.SURFACE);
+        nlb.setCornerRadius(dp(Ui.R_LARGE));
+        nlb.setStroke(dp(1), Theme.STROKE);
+        nextLeekRow.setBackground(nlb);
+        nextLeekRow.setPadding(dp(Ui.S3), 0, dp(Ui.S2), 0);
         nextLeek = new TextView(this);
-        nextLeek.setTextColor(Theme.ACCENT_SOFT);
-        nextLeek.setTextSize(12.5f);
-        nextLeek.setGravity(Gravity.CENTER);
+        nextLeek.setTextColor(Theme.TEXT);
+        nextLeek.setTextSize(Ui.T_CAPTION);
+        nextLeek.setGravity(Gravity.CENTER_VERTICAL);
+        nextLeekRow.addView(nextLeek, new LinearLayout.LayoutParams(0,
+                ViewGroup.LayoutParams.WRAP_CONTENT, 1f));
+        nextLeekRow.addView(Ui.chevron(this, Theme.MUTED));
         LinearLayout.LayoutParams nll = new LinearLayout.LayoutParams(
                 ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT);
         nll.topMargin = dp(8);
-        page.addView(nextLeek, nll);
+        nextLeekRow.setOnClickListener(new View.OnClickListener() {
+            @Override public void onClick(View v) { showTab(1); }
+        });
+        page.addView(nextLeekRow, nll);
 
         // распорка: карточка воды держится у нижнего края, а не висит посередине
         page.addView(new View(this), new LinearLayout.LayoutParams(
@@ -811,10 +940,12 @@ public class MainActivity extends Activity {
         gardenCard.setOrientation(LinearLayout.HORIZONTAL);
         gardenCard.setGravity(Gravity.CENTER_VERTICAL);
         GradientDrawable gc = new GradientDrawable();
-        gc.setColor(Theme.SURFACE_HI);
-        gc.setCornerRadius(dp(26));
+        gc.setColor(Theme.SURFACE);
+        gc.setCornerRadius(dp(Ui.R_LARGE));
+        gc.setStroke(dp(1), Theme.STROKE);
         gardenCard.setBackground(gc);
         gardenCard.setPadding(dp(16), dp(12), dp(16), dp(12));
+        gardenCard.setContentDescription("Вода и поливы подряд. Открыть сад");
         gardenCard.setOnClickListener(new View.OnClickListener() {
             @Override public void onClick(View v) { showTab(1); }
         });
@@ -826,14 +957,13 @@ public class MainActivity extends Activity {
         LinearLayout col1 = new LinearLayout(this);
         col1.setOrientation(LinearLayout.VERTICAL);
         TextView l1 = new TextView(this);
-        l1.setText("ВОДА");
+        l1.setText("Вода");
         l1.setTextColor(Theme.FAINT);
         l1.setTextSize(Ui.T_CAPS);
-        l1.setLetterSpacing(0.10f);
         cardWater = new TextView(this);
         cardWater.setText(Ui.leeks(0));
         cardWater.setTextColor(Theme.TEXT);
-        cardWater.setTextSize(16);
+        cardWater.setTextSize(Ui.T_VALUE);
         waterCount = new CountUp(cardWater, new CountUp.Fmt() {
             @Override public String at(int v) { return Ui.leeks(v); }
         });
@@ -845,29 +975,39 @@ public class MainActivity extends Activity {
         LinearLayout col2 = new LinearLayout(this);
         col2.setOrientation(LinearLayout.VERTICAL);
         TextView l2 = new TextView(this);
-        l2.setText("ПОЛИВЫ ПОДРЯД");
+        l2.setText("Поливы подряд");
         l2.setTextColor(Theme.FAINT);
         l2.setTextSize(Ui.T_CAPS);
-        l2.setLetterSpacing(0.10f);
         cardStreak = new TextView(this);
         cardStreak.setText("0 дн.");
-        cardStreak.setTextColor(Theme.GOLD);
-        cardStreak.setTextSize(16);
+        // D-10: золото — только для главного акцента, число читается обычным текстом.
+        cardStreak.setTextColor(Theme.TEXT);
+        cardStreak.setTextSize(Ui.T_VALUE);
         col2.addView(l2);
         col2.addView(cardStreak);
         gardenCard.addView(col2);
 
+        // D-19: без текстового глифа «›» — подпись и рисованный шеврон.
+        LinearLayout goGarden = new LinearLayout(this);
+        goGarden.setOrientation(LinearLayout.HORIZONTAL);
+        goGarden.setGravity(Gravity.CENTER_VERTICAL);
+        goGarden.setPadding(dp(8), 0, 0, 0);
         TextView arrow = new TextView(this);
-        arrow.setText("в сад  ›");
+        arrow.setText("В сад");
         arrow.setTextColor(Theme.ACCENT_SOFT);
-        arrow.setTextSize(12);
-        arrow.setPadding(dp(14), 0, 0, 0);
-        gardenCard.addView(arrow);
+        arrow.setTextSize(Ui.T_CAPTION);
+        goGarden.addView(arrow);
+        goGarden.addView(Ui.chevron(this, Theme.MUTED));
+        gardenCard.addView(goGarden);
 
         syncLine = new TextView(this);
-        syncLine.setTextSize(11.5f);
+        syncLine.setTextSize(Ui.T_CAPTION);
         syncLine.setTextColor(Theme.FAINT);
         syncLine.setGravity(Gravity.CENTER);
+        // D-16: кликабельная строка «обновлено» — цель не меньше 48 dp.
+        syncLine.setMinHeight(dp(Ui.TOUCH));
+        syncLine.setMinimumHeight(dp(Ui.TOUCH));
+        syncLine.setContentDescription("Обновить данные");
         // строка не выглядит кнопкой, но по ней можно обновить вручную,
         // если датчик почему-то отстал
         syncLine.setOnClickListener(new View.OnClickListener() {
@@ -933,8 +1073,8 @@ public class MainActivity extends Activity {
             stepsView.setAutoSizeTextTypeUniformWithConfiguration(
                     18, Math.round(52 * z), 1, TypedValue.COMPLEX_UNIT_SP);
         }
-        if (goalView != null) goalView.setTextSize(12f * (1f + 0.30f * k));
-        if (subView != null) subView.setTextSize(10.5f * (1f + 0.30f * k));
+        if (goalView != null) goalView.setTextSize(Ui.T_CAPTION * (1f + 0.30f * k));
+        if (subView != null) subView.setTextSize(Ui.T_CAPTION * (1f + 0.30f * k));
         // объём: мягкая тень под цифрами появляется вместе с приближением
         float sh = 5f * k;
         ringTextShadow(stepsView, sh);
@@ -949,7 +1089,7 @@ public class MainActivity extends Activity {
             v.setShadowLayer(0.01f, 0f, 0f, 0);
             return;
         }
-        v.setShadowLayer(radiusDp, 0f, radiusDp * 0.45f, 0x66000000);
+        v.setShadowLayer(radiusDp, 0f, radiusDp * 0.45f, Theme.SCRIM);
     }
 
     // ---------------- данные ----------------
@@ -1010,39 +1150,83 @@ public class MainActivity extends Activity {
     private void refreshWaterCard() {
         if (waterCount != null) waterCount.set(game.water);
         if (cardStreak != null) cardStreak.setText(game.streak + " дн.");
-        if (nextLeek == null) return;
+        if (nextLeek == null || nextLeekRow == null) return;
         if (game.waterStopped()) {
             // Засохший цветок: про «ещё 0 шагов» писать нечего, нужна одна понятная строка.
-            nextLeek.setText("цветок засох: вода не копится");
+            nextLeek.setText("Цветок засох: вода не копится. Нажми, чтобы открыть сад.");
+            nextLeek.setTextColor(Theme.GOLD);
+            nextLeekRow.setContentDescription("Цветок засох: вода не копится. Открыть сад");
             return;
         }
         String main = "ещё " + Ui.steps(game.waterToNext()) + " — и новая лейка";
+        nextLeek.setTextColor(Theme.TEXT);
         if (game.waterHalved()) {
-            // Вторая строка поясняет, почему копится медленнее, — иначе цифра выглядит странно.
-            String hint = "сорняк на грядке: замедляет накопление воды.";
+            // Предупреждение о сорняке не прячем: оно режет накопление воды прямо сейчас.
+            String hint = "сорняк на грядке: замедляет накопление воды. Нажми, чтобы открыть сад.";
             SpannableStringBuilder sb = new SpannableStringBuilder(main + "\n" + hint);
-            sb.setSpan(new RelativeSizeSpan(0.86f), main.length() + 1, sb.length(),
+            sb.setSpan(new RelativeSizeSpan(1f), main.length() + 1, sb.length(),
                     Spanned.SPAN_EXCLUSIVE_EXCLUSIVE);
-            sb.setSpan(new ForegroundColorSpan(Theme.MUTED), main.length(), sb.length(),
+            sb.setSpan(new ForegroundColorSpan(Theme.GOLD), main.length() + 1, sb.length(),
                     Spanned.SPAN_EXCLUSIVE_EXCLUSIVE);
+            sb.setSpan(new android.text.style.StyleSpan(Typeface.BOLD), main.length() + 1,
+                    sb.length(), Spanned.SPAN_EXCLUSIVE_EXCLUSIVE);
             nextLeek.setText(sb);
+            nextLeekRow.setContentDescription("Сорняк на грядке замедляет накопление воды. "
+                    + main + ". Открыть сад");
         } else {
             nextLeek.setText(main);
+            nextLeekRow.setContentDescription(main + ". Открыть сад");
         }
     }
 
-    private static boolean scorePushed = false;
+    private static long lastPushAt = 0;
+    /**
+     * Не чаще раза в 30 секунд: force идёт на каждое открытие приложения,
+     * но не на каждый переход между экранами (иначе каждый возврат в главный
+     * экран давал бы запись на сервер — лишний трафик без пользы).
+     */
+    private static final long FORCE_MIN_GAP_MS = 30 * 1000L;
 
-    /** Отправляем свой счёт в облако один раз за запуск (и после сбора букета). */
+    /** Отправляем свой счёт принудительно при каждом открытии (слово владельца, 12.12.2026). */
     private void pushScoreToCloud() {
-        if (scorePushed) return;
-        scorePushed = true;
+        long now = System.currentTimeMillis();
+        if (now - lastPushAt < FORCE_MIN_GAP_MS) return;
+        lastPushAt = now;
+        final long accountEpoch = Social.accountGeneration();
         // ensure может сходить в сеть (регистрация/привязка). Раньше он вызывался
         // прямо в UI-потоке; на новом телефоне это могло дать NetworkOnMainThread.
         // Теперь регистрация/привязка идут в фоне, отправка счёта — после неё.
         Social.ensureAsync(this, game.nick, new Runnable() {
             @Override public void run() {
-                Social.pushScore(getApplicationContext(), game);
+                if (accountEpoch != Social.accountGeneration()) return;
+                final GameState fresh = GameState.load(MainActivity.this);
+                if (!fresh.isCurrent()) return;
+                // force: не ждём ни минуты, ни получаса — человек открыл приложение,
+                // значит рейтинг должен показать свежие шаги сразу
+                Social.pushScore(getApplicationContext(), fresh, true, null,
+                        new Social.PushCallback() {
+                    @Override public void done(int helpApplied, int helpSeen) {
+                        if (isFinishing() || accountEpoch != Social.accountGeneration()) return;
+                        if (!fresh.isCurrent()) return;
+                        // Сначала применяем помощь к своему саду, и только потом
+                        // запоминаем helpSeen: если приложение закроют между
+                        // ответами, сервер отдаст помощь заново, а не потеряет её.
+                        int cut = 0;
+                        if (helpApplied > 0) {
+                            cut = fresh.applyHelp(helpApplied);
+                            if (cut > 0) fresh.save(MainActivity.this);
+                        }
+                        if (helpSeen >= 0) Social.saveHelpSeen(MainActivity.this, helpSeen);
+                        if (cut > 0) {
+                            android.widget.Toast.makeText(MainActivity.this,
+                                    cut == 1 ? "Сосед помог выполоть сорняк — грядка чище!"
+                                            : "Сосед помог выполоть сорняки: " + cut,
+                                    android.widget.Toast.LENGTH_SHORT).show();
+                            game = fresh;
+                            refreshAll();
+                        }
+                    }
+                });
             }
         });
     }
@@ -1083,7 +1267,7 @@ public class MainActivity extends Activity {
             subView.setText(line);
         }
 
-        game.syncSteps(Steps.today(), steps);
+        game.syncSteps(this, Steps.today(), steps);
         game.save(this);
 
         // Надпись обновляем только здесь: раньше её перетирала эта же строка и
@@ -1113,8 +1297,10 @@ public class MainActivity extends Activity {
             int days = i == 0 ? 7 : (i == 1 ? 30 : 90);
             boolean on = days == histRange;
             t.setTextColor(on ? Theme.BG_TOP : Theme.MUTED);
+            t.setSelected(on);
+            t.setContentDescription(t.getText() + (on ? ", выбрано" : ""));
             GradientDrawable bg = new GradientDrawable();
-            bg.setCornerRadius(dp(9));
+            bg.setCornerRadius(dp(Ui.R_LARGE));
             bg.setColor(on ? Theme.ACCENT : Theme.SURFACE_HI);
             t.setBackground(bg);
             i++;
@@ -1175,9 +1361,9 @@ public class MainActivity extends Activity {
         boolean sensorOk = hasStepPermission();
         // плашка берёт цвета из темы: в «Обсидиане» акцент белый, а не мята
         int bg = Theme.SURFACE_HI;
-        if (!Steps.hasSensor(getApplicationContext())) pill("Нет счётчика шагов", 0xFFFFB49A, bg);
-        else if (!sensorOk) pill("Нужно разрешение", 0xFFFFB49A, bg);
-        else if (steps >= game.goal) pill("Цель достигнута", Theme.GOLD, bg);
+        if (!Steps.hasSensor(getApplicationContext())) pill("Нет счётчика шагов", Theme.DANGER, bg);
+        else if (!sensorOk) pill("Нужно разрешение", Theme.DANGER, bg);
+        else if (steps >= game.goal) pill("Цель достигнута", Theme.SUCCESS, bg);
         else if (game.streak > 0) pill("Поливы " + game.streak + " дн. · вода " + game.water, Theme.ACCENT_SOFT, bg);
         else pill.setVisibility(View.GONE);      // нечего сказать — плашку не показываем
     }
@@ -1186,7 +1372,7 @@ public class MainActivity extends Activity {
         pill.setVisibility(View.VISIBLE);
         pill.setText(s);
         pill.setTextColor(fg);
-        pill.setBackground(rounded(bg, 30));
+        pill.setBackground(rounded(bg, Ui.R_LARGE));
     }
 
 
@@ -1198,22 +1384,21 @@ public class MainActivity extends Activity {
         col.setOrientation(LinearLayout.VERTICAL);
         GradientDrawable bg = new GradientDrawable();
         bg.setColor(Theme.SURFACE);
-        bg.setCornerRadius(dp(22));
+        bg.setCornerRadius(dp(Ui.R_MEDIUM));
         bg.setStroke(dp(1), Theme.STROKE);
         col.setBackground(bg);
-        col.setPadding(dp(14), dp(10), dp(14), dp(10));
+        col.setPadding(dp(16), dp(12), dp(16), dp(12));
 
         TextView l = new TextView(this);
         l.setText(label);
-        l.setTextColor(Theme.FAINT);
-        l.setTextSize(8.5f);
-        l.setLetterSpacing(0.18f);
+        l.setTextColor(Theme.MUTED);
+        l.setTextSize(Ui.T_CAPTION);
         col.addView(l);
 
         TextView v = new TextView(this);
         v.setText("0");
         v.setTextColor(Theme.TEXT);
-        v.setTextSize(17);
+        v.setTextSize(Ui.T_VALUE);
         col.addView(v);
 
         LinearLayout.LayoutParams p = new LinearLayout.LayoutParams(0,
@@ -1224,10 +1409,8 @@ public class MainActivity extends Activity {
         return v;
     }
 
-    /**
-     * Вкладка «Ивенты»: праздничный анонс. Всё по центру и в две колонки одинаковой
-     * ширины — раньше текст прилипал влево, а справа оставалась пустота.
-     */
+
+
     private ScrollView buildEventsPage() {
         eventPage = new ScrollView(this);
         eventPage.setFillViewport(true);
@@ -1250,12 +1433,13 @@ public class MainActivity extends Activity {
         eventBox.setPadding(0, 0, 0, 0);
 
         final FrameLayout card = new FrameLayout(this);
-        card.setBackgroundColor(0xFF0B1430);
+        card.setBackgroundColor(Theme.BG_TOP);
         card.setClipToOutline(true);
+        card.setContentDescription("Афиша новогоднего события");
         card.setOnClickListener(new View.OnClickListener() {
             @Override public void onClick(View v) {
                 Toast.makeText(MainActivity.this,
-                        "Новогодний ивент начнётся 1 декабря", Toast.LENGTH_SHORT).show();
+                        "Новогоднее событие начнётся 1 декабря", Toast.LENGTH_SHORT).show();
             }
         });
 
@@ -1270,9 +1454,9 @@ public class MainActivity extends Activity {
         final TextView counter = new TextView(this);
         counter.setText(caption);
         counter.setTextSize(30);
-        counter.setTextColor(0xFFFFE9B0);
-        counter.setTypeface(Typeface.create("sans-serif-medium", Typeface.NORMAL));
-        counter.setShadowLayer(12f, 0f, 3f, 0xFF000000);
+        counter.setTextColor(Theme.ART_GOLD);
+        counter.setTypeface(Ui.medium());
+        counter.setShadowLayer(12f, 0f, 3f, Theme.SCRIM);
         counter.setGravity(Gravity.CENTER);
         FrameLayout.LayoutParams clp = new FrameLayout.LayoutParams(
                 ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT);
@@ -1312,37 +1496,34 @@ public class MainActivity extends Activity {
 
     /** Большая праздничная карточка новогоднего ивента на вкладке «Ивенты». */
     private void buildNewYearCard() {
+        eventBox.setGravity(Gravity.CENTER);
         final int nyYear = NewYear.seasonYear() + 1;
-        FrameLayout card = new FrameLayout(this);
+        // Вертикальная карточка: сверху афиша с ёлкой, под ней — текстовый блок.
+        // Раньше блок лежал поверх картинки и закрывал нижние ветки ёлки.
+        LinearLayout card = new LinearLayout(this);
+        card.setOrientation(LinearLayout.VERTICAL);
         GradientDrawable cardBg = new GradientDrawable();
-        cardBg.setCornerRadius(dp(26));
-        cardBg.setColor(0xFF0B1430);
-        cardBg.setStroke(dp(1), 0xFF5C88C8);
+        cardBg.setCornerRadius(dp(Ui.R_LARGE));
+        cardBg.setColor(Theme.SURFACE);
+        cardBg.setStroke(dp(1), Theme.STROKE);
         card.setBackground(cardBg);
         card.setClipToOutline(true);
-        card.setOnClickListener(new View.OnClickListener() {
-            @Override public void onClick(View v) {
-                startActivity(new Intent(MainActivity.this, NewYearActivity.class));
-            }
-        });
+        // Карточка не кликабельна целиком: единственное действие — кнопка
+        // «Открыть ёлку» ниже. Иначе TalkBack видел два одинаковых пункта.
 
-        // фон зимнего леса
+        // Афиша: зимний лес, ёлка и снежинки в отдельной верхней области.
+        // Высота 244 dp — ёлка (206 dp) и снежинки помещаются целиком,
+        // а текстовый блок больше их не перекрывает.
+        FrameLayout art = new FrameLayout(this);
         ImageView nyBg = new ImageView(this);
         int bgId = getResources().getIdentifier("ny_bg", "drawable", getPackageName());
         if (bgId != 0) nyBg.setImageResource(bgId);
         nyBg.setScaleType(ImageView.ScaleType.CENTER_CROP);
-        card.addView(nyBg, new FrameLayout.LayoutParams(
-                ViewGroup.LayoutParams.MATCH_PARENT, dp(330)));
+        art.addView(nyBg, new FrameLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT));
 
-        // затемнение снизу под текст
-        View shade = new View(this);
-        GradientDrawable shadeBg = new GradientDrawable(GradientDrawable.Orientation.TOP_BOTTOM,
-                new int[]{0x00070D1C, 0xE6070D1C});
-        shade.setBackground(shadeBg);
-        FrameLayout.LayoutParams shadeLp = new FrameLayout.LayoutParams(
-                ViewGroup.LayoutParams.MATCH_PARENT, dp(150));
-        shadeLp.gravity = Gravity.BOTTOM;
-        card.addView(shade, shadeLp);
+        // D-09: вместо градиентного затемнения снизу — плотная тональная панель
+        // из темы, поэтому текст читается и в светлых темах.
 
         // ёлка с гирляндой и звездой
         FrameLayout treeBox = new FrameLayout(this);
@@ -1376,29 +1557,28 @@ public class MainActivity extends Activity {
             FrameLayout.LayoutParams flp = new FrameLayout.LayoutParams(dp(flakePos[i][2]), dp(flakePos[i][2]));
             flp.leftMargin = dp(flakePos[i][0]);
             flp.topMargin = dp(flakePos[i][1]);
-            card.addView(fl, flp);
+            art.addView(fl, flp);
         }
 
-        card.addView(treeBox, tlp);
+        art.addView(treeBox, tlp);
+        card.addView(art, new LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT, dp(244)));
 
         // текстовый блок снизу
         LinearLayout info = new LinearLayout(this);
         info.setOrientation(LinearLayout.VERTICAL);
-        info.setPadding(dp(18), 0, dp(18), dp(16));
-        FrameLayout.LayoutParams infoLp = new FrameLayout.LayoutParams(
-                ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT);
-        infoLp.gravity = Gravity.BOTTOM;
+        info.setBackgroundColor(Theme.SURFACE);
+        info.setPadding(dp(16), dp(12), dp(16), dp(16));
 
         TextView title = new TextView(this);
-        title.setText("НОВОГОДНЯЯ ЁЛКА · " + nyYear);
-        title.setTextSize(15);
-        title.setLetterSpacing(0.10f);
-        title.setTextColor(0xFFF6DFA6);
-        title.setTypeface(Typeface.create("sans-serif-medium", Typeface.NORMAL));
+        title.setText("Новогодняя ёлка · " + nyYear);
+        title.setTextSize(22);
+        title.setTextColor(Theme.TEXT);
+        title.setTypeface(Ui.medium());
         info.addView(title);
 
         int opened = NewYear.openedCount(game);
-        int avail = NewYear.datesIgnored(this) ? NewYear.DAYS : NewYear.availableDays();
+        boolean openable = NewYear.hasOpenable(this, game);
         int gifts = NewYear.giftsOpened(game);
         String subText;
         if (gifts > 0 || NewYear.giftPending(this, game)) {
@@ -1406,8 +1586,8 @@ public class MainActivity extends Activity {
                     + (NewYear.giftPending(this, game) ? " · сегодня есть новый" : " · все забраны");
         } else if (opened == 0) {
             subText = "Открой первое окошко адвента и наряди ёлку";
-        } else if (opened < avail) {
-            subText = "Открыто " + opened + " из " + NewYear.DAYS + " · есть окошко за сегодня";
+        } else if (openable) {
+            subText = "Открыто " + opened + " из " + NewYear.DAYS + " · можно открыть ещё";
         } else if (opened < NewYear.DAYS) {
             subText = "Открыто " + opened + " из " + NewYear.DAYS + " · следующее окошко завтра";
         } else {
@@ -1415,8 +1595,8 @@ public class MainActivity extends Activity {
         }
         TextView sub = new TextView(this);
         sub.setText(subText);
-        sub.setTextSize(12);
-        sub.setTextColor(0xFFCBD9F0);
+        sub.setTextSize(Ui.T_CAPTION);
+        sub.setTextColor(Theme.MUTED);
         sub.setPadding(0, dp(4), 0, dp(10));
         info.addView(sub);
 
@@ -1424,7 +1604,7 @@ public class MainActivity extends Activity {
         FrameLayout barBox = new FrameLayout(this);
         GradientDrawable barBg = new GradientDrawable();
         barBg.setCornerRadius(dp(4));
-        barBg.setColor(0x55FFFFFF);
+        barBg.setColor(Theme.STROKE);
         barBox.setBackground(barBg);
         LinearLayout.LayoutParams bblp = new LinearLayout.LayoutParams(
                 ViewGroup.LayoutParams.MATCH_PARENT, dp(6));
@@ -1434,22 +1614,38 @@ public class MainActivity extends Activity {
         View barFill = new View(this);
         GradientDrawable fillBg = new GradientDrawable();
         fillBg.setCornerRadius(dp(4));
-        fillBg.setColor(0xFFF0D48A);
+        fillBg.setColor(Theme.ACCENT);
         barFill.setBackground(fillBg);
-        int fillW = (int) (getResources().getDisplayMetrics().widthPixels * 0.5f
-                * Math.max(0, Math.min(1, opened / (float) NewYear.DAYS)));
-        if (fillW < dp(4) && opened > 0) fillW = dp(4);
-        barBox.addView(barFill, new FrameLayout.LayoutParams(fillW, dp(6)));
+        barBox.addView(barFill, new FrameLayout.LayoutParams(0, dp(6)));
+        // D-04: заливка считается от реальной ширины трека после разметки,
+        // а не от половины ширины экрана.
+        final float progress = Math.max(0, Math.min(1, opened / (float) NewYear.DAYS));
+        barBox.addOnLayoutChangeListener(new View.OnLayoutChangeListener() {
+            @Override public void onLayoutChange(View v, int l, int t, int r, int b,
+                                                 int ol, int ot, int or, int ob) {
+                int track = Math.max(0, r - l);
+                int fillW = Math.round(track * progress);
+                if (fillW < dp(4) && progress > 0) fillW = Math.min(dp(4), track);
+                FrameLayout.LayoutParams lp = (FrameLayout.LayoutParams) barFill.getLayoutParams();
+                if (lp.width != fillW) {
+                    lp.width = fillW;
+                    barFill.setLayoutParams(lp);
+                }
+            }
+        });
 
         TextView btn = new TextView(this);
         btn.setText("Открыть ёлку");
-        btn.setTextSize(14);
-        btn.setTextColor(0xFF0B1020);
+        btn.setTextSize(Ui.T_BODY);
+        btn.setTextColor(Theme.ON_ACCENT);
         btn.setGravity(Gravity.CENTER);
         btn.setPadding(dp(20), dp(12), dp(20), dp(12));
+        btn.setMinHeight(dp(Ui.TOUCH));
+        btn.setMinimumHeight(dp(Ui.TOUCH));
+        btn.setTypeface(Ui.medium());
         GradientDrawable btnBg = new GradientDrawable();
-        btnBg.setCornerRadius(dp(18));
-        btnBg.setColor(0xFFF0D48A);
+        btnBg.setCornerRadius(dp(Ui.R_LARGE));
+        btnBg.setColor(Theme.ACCENT);
         btn.setBackground(btnBg);
         btn.setOnClickListener(new View.OnClickListener() {
             @Override public void onClick(View v) {
@@ -1458,74 +1654,311 @@ public class MainActivity extends Activity {
         });
         info.addView(btn);
 
-        card.addView(info, infoLp);
+        card.addView(info, new LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT));
 
         LinearLayout.LayoutParams nylp = new LinearLayout.LayoutParams(
-                ViewGroup.LayoutParams.MATCH_PARENT, dp(330));
+                ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT);
         nylp.bottomMargin = dp(18);
         eventBox.addView(card, nylp);
 
-        // --- блоки ниже, чтобы вкладка не пустовала ---
-        TextView howTitle = new TextView(this);
-        howTitle.setText("КАК ЭТО РАБОТАЕТ");
-        howTitle.setTextSize(11);
-        howTitle.setLetterSpacing(0.10f);
-        howTitle.setTextColor(Theme.FAINT);
-        LinearLayout.LayoutParams htlp = new LinearLayout.LayoutParams(
-                ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT);
-        htlp.topMargin = dp(6);
-        htlp.bottomMargin = dp(8);
-        eventBox.addView(howTitle, htlp);
-
-        String[][] steps = {
-                {"ny_orn_03", "Открывай окошко — внутри украшение для ёлки"},
-                {"ny_orn_09", "Тяни игрушку из коробки в любое место экрана"},
-                {"ny_star", "Долгое нажатие — вернуть игрушку в коробку"}
-        };
-        for (String[] step : steps) {
-            LinearLayout row = new LinearLayout(this);
-            row.setOrientation(LinearLayout.HORIZONTAL);
-            row.setGravity(Gravity.CENTER_VERTICAL);
-            GradientDrawable rowBg = new GradientDrawable();
-            rowBg.setCornerRadius(dp(16));
-            rowBg.setColor(0xFF101A2E);
-            rowBg.setStroke(dp(1), 0xFF243652);
-            row.setBackground(rowBg);
-            row.setPadding(dp(12), dp(10), dp(12), dp(10));
-
-            ImageView icon = new ImageView(this);
-            int rid = getResources().getIdentifier(step[0], "drawable", getPackageName());
-            if (rid != 0) icon.setImageResource(rid);
-            icon.setScaleType(ImageView.ScaleType.FIT_CENTER);
-            row.addView(icon, new LinearLayout.LayoutParams(dp(30), dp(30)));
-
-            TextView text = new TextView(this);
-            text.setText(step[1]);
-            text.setTextSize(12.5f);
-            text.setTextColor(0xFFC9D8EE);
-            LinearLayout.LayoutParams tlp2 = new LinearLayout.LayoutParams(
-                    0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f);
-            tlp2.leftMargin = dp(12);
-            row.addView(text, tlp2);
-
-            LinearLayout.LayoutParams rlp = new LinearLayout.LayoutParams(
-                    ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT);
-            rlp.bottomMargin = dp(8);
-            eventBox.addView(row, rlp);
-        }
-
-        TextView tip = new TextView(this);
-        tip.setText("Открытка «Ёлка-" + nyYear + "» собирается на экране ёлки — кнопка в шапке.");
-        tip.setTextSize(11.5f);
-        tip.setTextColor(0xFF7E92B0);
-        tip.setPadding(dp(4), dp(6), dp(4), dp(18));
-        eventBox.addView(tip);
     }
 
+
+    /** Афиша «Танков» на вкладке «События»: за два дня до старта, с 21 февраля. */
+    private void buildTankPromoCard() {
+        eventBox.setPadding(0, 0, 0, 0);
+
+        LinearLayout card = new LinearLayout(this);
+        card.setOrientation(LinearLayout.VERTICAL);
+        card.setBackgroundColor(Theme.SURFACE);
+        card.setContentDescription("Афиша испытания к 23 февраля");
+
+        // Афиша целиком (FIT_CENTER) в оставшейся высоте, текст — внизу;
+        // вся карточка ровно на видимую область вкладки — без прокрутки.
+        ImageView promo = new ImageView(this);
+        int pid = getResources().getIdentifier("tank_promo", "drawable", getPackageName());
+        if (pid != 0) promo.setImageResource(pid);
+        promo.setAdjustViewBounds(false);
+        promo.setScaleType(ImageView.ScaleType.FIT_CENTER);
+        card.addView(promo, new LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT, 0, 1f));
+
+        LinearLayout info = new LinearLayout(this);
+        info.setOrientation(LinearLayout.VERTICAL);
+        info.setGravity(Gravity.CENTER_HORIZONTAL);
+        info.setPadding(dp(20), dp(10), dp(20), dp(14));
+        info.addView(centered("Испытание 23 февраля", 22, Theme.TEXT, true, 0));
+        info.addView(centered("Десять рубежей, одна награда — и праздничный сюрприз в ШагоСаде.",
+                14, Theme.MUTED, false, 4));
+        info.addView(centered("Что это — узнаешь 23 февраля.",
+                14, Theme.MUTED, false, 4));
+        info.addView(centered("До старта — " + TankEvent.promoCaption(),
+                16, Theme.ACCENT_SOFT, true, 6));
+        card.addView(info, new LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT));
+
+        final LinearLayout.LayoutParams lp = new LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT, 0);
+        eventBox.addView(card, lp);
+
+        eventPage.post(new Runnable() {
+            @Override public void run() {
+                int h = eventPage.getHeight();
+                if (h <= 0) h = getResources().getDisplayMetrics().heightPixels * 3 / 4;
+                lp.height = h;
+                card.setLayoutParams(lp);
+            }
+        });
+    }
+
+    /** Карточка идущего события «Танки»: прогресс, запуск игры и награда. */
+    private void buildTankEventCard() {
+        final int passed = Math.max(0, Math.min(TankEvent.LEVELS, game.tankLevel));
+
+        eventBox.setPadding(dp(18), dp(4), dp(18), dp(4));
+        // окно события по центру между верхней и нижней полосами активного экрана
+        eventBox.setGravity(Gravity.CENTER);
+
+        LinearLayout card = new LinearLayout(this);
+        card.setOrientation(LinearLayout.VERTICAL);
+        GradientDrawable bg = new GradientDrawable();
+        bg.setColor(Theme.SURFACE);
+        bg.setCornerRadius(dp(Ui.R_LARGE));
+        bg.setStroke(dp(1), Theme.STROKE);
+        card.setBackground(bg);
+        card.setClipToOutline(true);
+        // рамка карточки обрамляет и картинку, и текст: все содержимое внутри с полем
+        card.setPadding(dp(8), dp(8), dp(8), dp(8));
+
+        ImageView art = new ImageView(this);
+        int pid = getResources().getIdentifier("tank_event", "drawable", getPackageName());
+        if (pid != 0) art.setImageResource(pid);
+        art.setAdjustViewBounds(true);
+        art.setScaleType(ImageView.ScaleType.FIT_CENTER);
+        art.setContentDescription("Танки к 23 февраля");
+        GradientDrawable artBg = new GradientDrawable();
+        artBg.setColor(Color.BLACK);
+        artBg.setCornerRadius(dp(Ui.R_MEDIUM));
+        artBg.setStroke(dp(1), Theme.STROKE);
+        art.setBackground(artBg);
+        art.setClipToOutline(true);
+        card.addView(art, new LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT));
+
+        LinearLayout info = new LinearLayout(this);
+        info.setOrientation(LinearLayout.VERTICAL);
+        info.setGravity(Gravity.CENTER_HORIZONTAL);
+        info.setPadding(dp(14), dp(10), dp(14), dp(6));
+
+        info.addView(centered(TankEvent.NAME, 22, Theme.TEXT, true, 0));
+        info.addView(centered(TankEvent.WHEN, 14, Theme.MUTED, false, 4));
+        info.addView(centered("Классика в мини-игре: 10 уровней. Пройди все — получишь "
+                + "открытку к 23 февраля и семечко «Февральской розы».", 14, Theme.MUTED, false, 8));
+
+        FrameLayout barBox = new FrameLayout(this);
+        GradientDrawable barBg = new GradientDrawable();
+        barBg.setCornerRadius(dp(4));
+        barBg.setColor(Theme.STROKE);
+        barBox.setBackground(barBg);
+        LinearLayout.LayoutParams bblp = new LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT, dp(6));
+        bblp.topMargin = dp(4);
+        bblp.bottomMargin = 0;
+        info.addView(barBox, bblp);
+
+        View barFill = new View(this);
+        GradientDrawable fillBg = new GradientDrawable();
+        fillBg.setCornerRadius(dp(4));
+        fillBg.setColor(Theme.ACCENT);
+        barFill.setBackground(fillBg);
+        barBox.addView(barFill, new FrameLayout.LayoutParams(0, dp(6)));
+        final float progress = Math.max(0f, Math.min(1f, passed / (float) TankEvent.LEVELS));
+        barBox.addOnLayoutChangeListener(new View.OnLayoutChangeListener() {
+            @Override public void onLayoutChange(View v, int l, int t, int r, int b,
+                                                 int ol, int ot, int or, int ob) {
+                int track = Math.max(0, r - l);
+                int fillW = Math.round(track * progress);
+                if (fillW < dp(4) && progress > 0) fillW = Math.min(dp(4), track);
+                FrameLayout.LayoutParams lp = (FrameLayout.LayoutParams) barFill.getLayoutParams();
+                if (lp.width != fillW) {
+                    lp.width = fillW;
+                    barFill.setLayoutParams(lp);
+                }
+            }
+        });
+
+        String winText;
+        if (game.tankCard) {
+            winText = passed <= 0 ? "Приз получен — можно пройти заново"
+                    : "Пройдено " + passed + " из " + TankEvent.LEVELS;
+        } else if (passed <= 0) {
+            winText = "До приза — " + TankEvent.LEVELS + " побед";
+        } else {
+            int left = TankEvent.LEVELS - passed;
+            winText = "Ещё " + left + " " + TankEvent.winsWord(left) + " до приза";
+        }
+        // подпись по центру между полосой прогресса и кнопкой: поля сверху и снизу равные
+        TextView winView = centered(winText, 14, Theme.MUTED, false, 8);
+        LinearLayout.LayoutParams wlp = (LinearLayout.LayoutParams) winView.getLayoutParams();
+        wlp.bottomMargin = dp(8);
+        winView.setLayoutParams(wlp);
+        info.addView(winView);
+
+        TextView btn = new TextView(this);
+        btn.setText(game.tankCard
+                ? (passed > 0 ? "Продолжить · уровень " + (passed + 1) : "Играть · уровень 1")
+                : (passed > 0 ? "Продолжить · уровень " + (passed + 1) : "Играть"));
+        btn.setTextSize(Ui.T_BODY);
+        btn.setTextColor(Theme.ON_ACCENT);
+        btn.setGravity(Gravity.CENTER);
+        btn.setPadding(dp(20), dp(12), dp(20), dp(12));
+        btn.setMinHeight(dp(Ui.TOUCH));
+        btn.setMinimumHeight(dp(Ui.TOUCH));
+        btn.setTypeface(Ui.medium());
+        GradientDrawable btnBg = new GradientDrawable();
+        btnBg.setCornerRadius(dp(Ui.R_LARGE));
+        btnBg.setColor(Theme.ACCENT);
+        btn.setBackground(btnBg);
+        btn.setOnClickListener(new View.OnClickListener() {
+            @Override public void onClick(View v) {
+                startActivity(new Intent(MainActivity.this, TankActivity.class));
+            }
+        });
+        info.addView(btn, new LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT));
+
+        if (game.tankCard) {
+            TextView cardBtn = new TextView(this);
+            cardBtn.setText("Открытка к 23 февраля");
+            cardBtn.setTextSize(Ui.T_BODY);
+            cardBtn.setTextColor(Theme.TEXT);
+            cardBtn.setGravity(Gravity.CENTER);
+            cardBtn.setPadding(dp(20), dp(12), dp(20), dp(12));
+            cardBtn.setMinHeight(dp(Ui.TOUCH));
+            cardBtn.setMinimumHeight(dp(Ui.TOUCH));
+            cardBtn.setTypeface(Ui.medium());
+            GradientDrawable cardBg = new GradientDrawable();
+            cardBg.setCornerRadius(dp(Ui.R_LARGE));
+            cardBg.setColor(Theme.SURFACE_HI);
+            cardBg.setStroke(dp(1), Theme.STROKE);
+            cardBtn.setBackground(cardBg);
+            cardBtn.setOnClickListener(new View.OnClickListener() {
+                @Override public void onClick(View v) {
+                    TankEvent.showPostcardDialog(MainActivity.this);
+                }
+            });
+            LinearLayout.LayoutParams cbp = new LinearLayout.LayoutParams(
+                    ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT);
+            cbp.topMargin = dp(8);
+            info.addView(cardBtn, cbp);
+
+            info.addView(centered("Семечко «Февральской розы» уже в сумке.",
+                    14, Theme.MUTED, false, 8));
+        }
+
+        card.addView(info, new LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT));
+
+        LinearLayout.LayoutParams clp = new LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT);
+        clp.topMargin = dp(4);
+        clp.bottomMargin = dp(4);
+        eventBox.addView(card, clp);
+    }
+
+    /**
+     * Карточка «Стражей сезонов» вместо заглушки между ивентами и навсегда после февраля.
+     * Показывает настоящий аватар и ник владельца из профиля; игра открывается встроенным экраном.
+     */
+    private void buildSeasonMatchCard() {
+        eventBox.setPadding(dp(18), dp(8), dp(18), dp(12));
+        eventBox.setGravity(Gravity.CENTER_HORIZONTAL);
+
+        LinearLayout card = new LinearLayout(this);
+        card.setOrientation(LinearLayout.VERTICAL);
+        GradientDrawable bg = new GradientDrawable();
+        bg.setColor(Theme.SURFACE);
+        bg.setCornerRadius(dp(Ui.R_LARGE));
+        bg.setStroke(dp(1), Theme.STROKE);
+        card.setBackground(bg);
+        card.setClipToOutline(true);
+        card.setPadding(dp(18), dp(18), dp(18), dp(18));
+
+        LinearLayout hero = new LinearLayout(this);
+        hero.setOrientation(LinearLayout.HORIZONTAL);
+        hero.setGravity(Gravity.CENTER_VERTICAL);
+        ImageView portrait = new ImageView(this);
+        Bitmap face = SeasonMatchEvent.renderPlayerAvatar(this, game);
+        if (face != null) {
+            portrait.setImageBitmap(face);
+        } else {
+            portrait.setVisibility(View.GONE);
+        }
+        portrait.setContentDescription("Аватар игрока " + SeasonMatchEvent.playerNick(game));
+        hero.addView(portrait, new LinearLayout.LayoutParams(dp(96), dp(96)));
+
+        LinearLayout about = new LinearLayout(this);
+        about.setOrientation(LinearLayout.VERTICAL);
+        about.setPadding(dp(10), 0, 0, 0);
+        TextView heading = new TextView(this);
+        heading.setText(SeasonMatchEvent.NAME);
+        heading.setTextSize(24);
+        heading.setTextColor(Theme.TEXT);
+        heading.setTypeface(Typeface.create("sans-serif-medium", Typeface.NORMAL));
+        about.addView(heading, new LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT));
+        TextView nick = new TextView(this);
+        nick.setText(SeasonMatchEvent.playerNick(game));
+        nick.setTextSize(17);
+        nick.setTextColor(Theme.ACCENT_SOFT);
+        nick.setTypeface(Typeface.create("sans-serif-medium", Typeface.NORMAL));
+        nick.setMaxLines(2);
+        LinearLayout.LayoutParams nlp = new LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT);
+        nlp.topMargin = dp(4);
+        about.addView(nick, nlp);
+        hero.addView(about, new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f));
+        card.addView(hero, new LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT));
+
+        TextView story = centered("Собирай линии самоцветов, побеждай стражей и открывай подарки. "
+                + "Четыре сезона, пятнадцать обычных врагов и двенадцать элит в каждом.",
+                15, Theme.MUTED, false, 16);
+        card.addView(story);
+
+        TextView play = new TextView(this);
+        play.setText("Играть");
+        play.setTextSize(Ui.T_BODY);
+        play.setTextColor(Theme.ON_ACCENT);
+        play.setGravity(Gravity.CENTER);
+        play.setPadding(dp(20), dp(12), dp(20), dp(12));
+        play.setMinHeight(dp(Ui.TOUCH));
+        play.setMinimumHeight(dp(Ui.TOUCH));
+        play.setTypeface(Ui.medium());
+        GradientDrawable playBg = new GradientDrawable();
+        playBg.setCornerRadius(dp(Ui.R_LARGE));
+        playBg.setColor(Theme.ACCENT);
+        play.setBackground(playBg);
+        play.setOnClickListener(new View.OnClickListener() {
+            @Override public void onClick(View v) {
+                Haptics.tap(MainActivity.this);
+                SeasonMatchEvent.open(MainActivity.this);
+            }
+        });
+        LinearLayout.LayoutParams plp = new LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT);
+        plp.topMargin = dp(16);
+        card.addView(play, plp);
+
+        eventBox.addView(card, new LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT));
+    }
 
     private void rebuildEvents() {
         if (eventBox == null) return;
         eventBox.removeAllViews();
+        eventBox.setGravity(Gravity.CENTER_HORIZONTAL);
         // 1 декабря — 12 января ивент; за 20 дней до старта — афиша с отсчётом.
         if (NewYear.active(this)) {
             buildNewYearCard();
@@ -1535,58 +1968,21 @@ public class MainActivity extends Activity {
             buildPromoCard();
             return;
         }
+        // Танки к 23 февраля: афиша за два дня, с 21 февраля, игра с 23 по 28 февраля.
+        if (TankEvent.active(this)) {
+            buildTankEventCard();
+            return;
+        }
+        if (TankEvent.promoActive(this)) {
+            buildTankPromoCard();
+            return;
+        }
 
 
         if (Event.finished(this)) {
-            // ленту тут не показываем: она относится к прошедшему ивенту.
-            // Вместо пустоты — тихая карточка-анонс будущего события.
-            eventBox.addView(centered("СОБЫТИЯ", 10, Theme.FAINT, false, 26));
-
-            LinearLayout stub = new LinearLayout(this);
-            stub.setOrientation(LinearLayout.VERTICAL);
-            stub.setGravity(Gravity.CENTER_HORIZONTAL);
-            GradientDrawable sbg = new GradientDrawable(
-                    GradientDrawable.Orientation.TOP_BOTTOM,
-                    new int[]{Theme.SURFACE_HI, Theme.SURFACE});
-            sbg.setCornerRadius(dp(26));
-            sbg.setStroke(dp(1), Theme.CARD_STROKE);
-            stub.setBackground(sbg);
-            stub.setPadding(dp(18), dp(14), dp(18), dp(16));
-
-            // силуэт будущего цветка: намёк, а не спойлер
-            ImageView ghost = new ImageView(this);
-            int gid = getResources().getIdentifier("event_stage_20", "drawable", getPackageName());
-            if (gid != 0) ghost.setImageResource(gid);
-            ghost.setScaleType(ImageView.ScaleType.FIT_CENTER);
-            ghost.setAlpha(0.20f);
-            stub.addView(ghost, new LinearLayout.LayoutParams(
-                    ViewGroup.LayoutParams.MATCH_PARENT, dp(210)));
-
-            TextView title = new TextView(this);
-            title.setText("НОВЫЕ ИВЕНТЫ СКОРО");
-            title.setTextColor(Theme.ACCENT_SOFT);
-            title.setTextSize(17);
-            title.setLetterSpacing(0.06f);
-            title.setGravity(Gravity.CENTER);
-            title.setTypeface(Typeface.create("sans-serif-medium", Typeface.NORMAL));
-            LinearLayout.LayoutParams tlp = new LinearLayout.LayoutParams(
-                    ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT);
-            tlp.topMargin = dp(6);
-            stub.addView(title, tlp);
-
-            stub.addView(centered("Следующий праздник уже готовится.\n"
-                    + "Здесь появится анонс, дата и праздничное семечко.", 12.5f,
-                    Theme.MUTED, false, 10));
-
-            stub.addView(centered("✦   ✦   ✦", 12, Theme.FAINT, false, 12));
-            stub.addView(centered("До встречи в саду", 11.5f, Theme.ACCENT_SOFT, true, 8));
-
-            LinearLayout.LayoutParams slp = new LinearLayout.LayoutParams(
-                    ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT);
-            slp.topMargin = dp(12);
-            eventBox.addView(stub, slp);
-
-            eventBox.addView(centered("Следите за новостями", 10, Theme.FAINT, false, 14));
+            // Раньше здесь была заглушка «Сейчас событий нет». Теперь между ивентами
+            // и после февраля 2027 постоянно доступны «Стражи сезонов».
+            buildSeasonMatchCard();
             return;
         }
 
@@ -1612,8 +2008,7 @@ public class MainActivity extends Activity {
     /** До ивента: анонс. */
     private void buildEventAnnounce() {
         eventBox.addView(eventRibbon());
-        eventBox.addView(centered("СКОРО В ШАГОСАДЕ\nПРАЗДНИЧНОЕ СОБЫТИЕ!", 18.5f,
-                Theme.ACCENT_SOFT, true, 10));
+        eventBox.addView(centered(Event.NAME, 22, Theme.TEXT, true, 10));
         eventBox.addView(eventBadge());
         eventBox.addView(eventAnnounceCard());
     }
@@ -1621,7 +2016,7 @@ public class MainActivity extends Activity {
     /** Ивент идёт: заголовок, окно выращивания, полив. */
     private void buildActiveEvent() {
         eventBox.addView(eventRibbon());
-        eventBox.addView(centered(Event.NAME, 18, Theme.ACCENT_SOFT, true, 6));
+        eventBox.addView(centered(Event.NAME, 22, Theme.TEXT, true, 6));
         eventBox.addView(eventBadge());
 
         // открытка уже собрана: до конца ивента — благодарность с салютом
@@ -1629,11 +2024,10 @@ public class MainActivity extends Activity {
             LinearLayout thanks = new LinearLayout(this);
             thanks.setOrientation(LinearLayout.VERTICAL);
             thanks.setGravity(Gravity.CENTER_HORIZONTAL);
-            GradientDrawable tbg = new GradientDrawable(
-                    GradientDrawable.Orientation.TOP_BOTTOM,
-                    new int[]{Theme.SURFACE_HI, Theme.SURFACE});
-            tbg.setCornerRadius(dp(26));
-            tbg.setStroke(dp(1), Theme.GOLD);
+            GradientDrawable tbg = new GradientDrawable();
+            tbg.setColor(Theme.SURFACE);
+            tbg.setCornerRadius(dp(Ui.R_LARGE));
+            tbg.setStroke(dp(1), Theme.STROKE);
             thanks.setBackground(tbg);
             thanks.setPadding(dp(16), dp(10), dp(16), dp(14));
 
@@ -1641,9 +2035,9 @@ public class MainActivity extends Activity {
             thanks.addView(fw, new LinearLayout.LayoutParams(
                     ViewGroup.LayoutParams.MATCH_PARENT, dp(210)));
 
-            thanks.addView(centered("Спасибо за участие!", 17, Theme.GOLD, true, 4));
-            thanks.addView(centered("Праздничный цветок уже в коллекции — раздел «ИЗ ИВЕНТОВ».\n"
-                    + "Салют в вашу честь!", 12, Theme.MUTED, false, 8));
+            thanks.addView(centered("Спасибо за участие!", 22, Theme.TEXT, true, 4));
+            thanks.addView(centered("Праздничный цветок уже в коллекции — раздел «Из событий».\n"
+                    + "Салют в твою честь!", 14, Theme.MUTED, false, 8));
 
             LinearLayout.LayoutParams tlp = new LinearLayout.LayoutParams(
                     ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT);
@@ -1656,13 +2050,12 @@ public class MainActivity extends Activity {
         LinearLayout card = new LinearLayout(this);
         card.setOrientation(LinearLayout.VERTICAL);
         card.setGravity(Gravity.CENTER_HORIZONTAL);
-        GradientDrawable bg = new GradientDrawable(
-                GradientDrawable.Orientation.TOP_BOTTOM,
-                new int[]{Theme.SURFACE_HI, Theme.SURFACE});
-        bg.setCornerRadius(dp(26));
-        bg.setStroke(dp(1), Theme.CARD_STROKE);
+        GradientDrawable bg = new GradientDrawable();
+        bg.setColor(Theme.SURFACE);
+        bg.setCornerRadius(dp(Ui.R_LARGE));
+        bg.setStroke(dp(1), Theme.STROKE);
         card.setBackground(bg);
-        card.setPadding(dp(14), dp(10), dp(14), dp(12));
+        card.setPadding(dp(16), dp(12), dp(16), dp(14));
 
         int stage = Math.max(0, Math.min(Event.STAGES, game.eventStage));
         // до первого полива — первый кадр (семечко), каждый полив сдвигает картинку на один
@@ -1720,35 +2113,43 @@ public class MainActivity extends Activity {
         if (game.eventSeed) {
             TextView status = centered(stage >= Event.STAGES ? "Цветок расцвёл"
                             : "Поливов: " + stage + " из " + Event.STAGES,
-                    11.5f, Theme.MUTED, false, 10);
+                    14f, Theme.MUTED, false, 10);
             card.addView(status);
         }
 
         // кнопка: получить семечко → полить → собрать
         Button action = new Button(this);
         action.setAllCaps(false);
-        action.setTextSize(14f);
+        action.setTextSize(Ui.T_BODY);
+        action.setTypeface(Ui.medium());
         GradientDrawable abg = new GradientDrawable();
         abg.setCornerRadius(dp(24));
         action.setBackground(abg);
 
         if (stage >= Event.STAGES) {
             action.setText("Собрать открытку");
-            abg.setColor(Theme.GOLD);
-            action.setTextColor(0xFF2A1E00);
+            // D-10: главная кнопка — акцент темы, а не золото.
+            abg.setColor(Theme.ACCENT);
+            action.setTextColor(Theme.ON_ACCENT);
             action.setOnClickListener(new View.OnClickListener() {
                 @Override public void onClick(View v) { collectEventCard(); }
             });
             action.setEnabled(true);
         } else if (!game.eventSeed) {
+            // D-32: недоступное действие объяснено и ведёт к следующему шагу.
             action.setText("Семечко в магазине");
-            abg.setColor(Theme.SURFACE);
-            action.setTextColor(Theme.MUTED);
-            action.setEnabled(false);
+            abg.setColor(Theme.SURFACE_HI);
+            action.setTextColor(Theme.TEXT);
+            action.setOnClickListener(new View.OnClickListener() {
+                @Override public void onClick(View v) {
+                    startActivity(new Intent(MainActivity.this, ShopActivity.class));
+                }
+            });
+            action.setEnabled(true);
         } else {
             boolean can = game.water > 0;
             action.setText(can ? "Полить · лейка (" + game.water + ")"
-                    : "Нужна вода · пройди " + Ui.steps(game.waterToNext()) + " шагов");
+                    : "Нужна вода · пройди " + Ui.steps(game.waterToNext()));
             abg.setColor(can ? Theme.ACCENT : Theme.SURFACE);
             action.setTextColor(can ? Theme.ON_ACCENT : Theme.MUTED);
             action.setEnabled(can);
@@ -1767,7 +2168,7 @@ public class MainActivity extends Activity {
         eventBox.addView(card, clp);
 
         TextView hint = centered("Полив тратит обычную лейку — ту же, что и для цветка в саду.\n"
-                + "Выбирайте, что полить.", 10.5f, Theme.FAINT, false, 8);
+                + "Выбирай, что полить.", 14f, Theme.FAINT, false, 8);
         eventBox.addView(hint);
     }
 
@@ -1775,15 +2176,14 @@ public class MainActivity extends Activity {
     private TextView eventBadge() {
         TextView badge = new TextView(this);
         badge.setText(Event.WHEN);
-        badge.setTextColor(Theme.GOLD);
-        badge.setTextSize(9.5f);
-        badge.setLetterSpacing(0.08f);
+        badge.setTextColor(Theme.MUTED);
+        badge.setTextSize(Ui.T_CAPTION);
         badge.setGravity(Gravity.CENTER);
         badge.setIncludeFontPadding(false);
         GradientDrawable pill = new GradientDrawable();
-        pill.setColor(Theme.SURFACE_HI);
-        pill.setCornerRadius(dp(20));
-        pill.setStroke(dp(1), Theme.GOLD);
+        pill.setColor(Theme.SURFACE);
+        pill.setCornerRadius(dp(Ui.R_LARGE));
+        pill.setStroke(dp(1), Theme.STROKE);
         badge.setBackground(pill);
         badge.setPadding(dp(16), dp(9), dp(16), dp(9));
         LinearLayout.LayoutParams blp = new LinearLayout.LayoutParams(
@@ -1798,23 +2198,18 @@ public class MainActivity extends Activity {
         LinearLayout card = new LinearLayout(this);
         card.setOrientation(LinearLayout.VERTICAL);
         card.setGravity(Gravity.CENTER_HORIZONTAL);
-        GradientDrawable bg = new GradientDrawable(
-                GradientDrawable.Orientation.TOP_BOTTOM,
-                new int[]{Theme.SURFACE_HI, Theme.SURFACE});
-        bg.setCornerRadius(dp(26));
-        bg.setStroke(dp(1), Theme.CARD_STROKE);
+        GradientDrawable bg = new GradientDrawable();
+        bg.setColor(Theme.SURFACE);
+        bg.setCornerRadius(dp(Ui.R_LARGE));
+        bg.setStroke(dp(1), Theme.STROKE);
         card.setBackground(bg);
         card.setPadding(dp(16), dp(14), dp(16), dp(14));
 
-        card.addView(centered("В честь Дня народного единства,\nкоторый отмечается 4 ноября,\n"
-                + "в ШагоСаде готовится особенный сюрприз!", 13.5f, Theme.TEXT, false, 0));
+        card.addView(centered("День народного единства — 4–8 ноября", 20, Theme.TEXT, true, 0));
         card.addView(centered("В праздничные дни в магазине появится бесплатное семечко, "
-                + "из которого вырастет уникальный цветок.", 12.5f, Theme.MUTED, false, 11));
-        card.addView(centered("Следите за новостями и готовьте грядки —\n"
-                + "праздничное событие уже близко!", 12.5f, Theme.MUTED, false, 10));
-        card.addView(centered("✦   ✦   ✦", 12, Theme.FAINT, false, 11));
-        card.addView(centered("День народного единства.\nСкоро в игре!", 14,
-                Theme.ACCENT_SOFT, true, 10));
+                + "из которого вырастет уникальный цветок.", 16, Theme.MUTED, false, 11));
+        card.addView(centered("4 ноября событие начнётся в ШагоСаде.", 14,
+                Theme.MUTED, false, 10));
 
         LinearLayout.LayoutParams clp = new LinearLayout.LayoutParams(
                 ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT);
@@ -1874,22 +2269,18 @@ public class MainActivity extends Activity {
         TextView caption = new TextView(this);
         caption.setText("Праздничная открытка · уже в коллекции");
         caption.setTextColor(Theme.TEXT);
-        caption.setTextSize(13);
+        caption.setTextSize(Ui.T_CAPTION);
         caption.setGravity(Gravity.CENTER);
         caption.setPadding(0, dp(8), 0, 0);
         box.addView(caption);
 
-        new AlertDialog.Builder(this)
+        Ui.dialog(this)
                 .setTitle("С праздником!")
                 .setView(box)
-                .setPositiveButton("Сохранить в галерею", new DialogInterface.OnClickListener() {
+                .setPositiveButton("В галерею", new DialogInterface.OnClickListener() {
                     @Override public void onClick(DialogInterface d, int w) {
-                        final boolean ok = Postcard.saveToGallery(MainActivity.this, bmp,
+                        Postcard.saveToGalleryWithToast(MainActivity.this, bmp,
                                 "ШагоСад-День-народного-единства");
-                        Toast.makeText(MainActivity.this,
-                                ok ? "Сохранено: Pictures/Сад/ШагоСад-День-народного-единства.png"
-                                        : "Не удалось сохранить",
-                                Toast.LENGTH_LONG).show();
                     }
                 })
                 .setNegativeButton("Закрыть", null)
@@ -1912,40 +2303,53 @@ public class MainActivity extends Activity {
         v.setLayoutParams(lp);
         return v;
     }
+    /** D-37: при 200% кнопки профиля идут в один столбец, а не рвут слова пополам. */
+    private LinearLayout.LayoutParams profileBtnLp(boolean bigFont, boolean first) {
+        LinearLayout.LayoutParams p;
+        if (bigFont) {
+            p = new LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT,
+                    ViewGroup.LayoutParams.WRAP_CONTENT);
+            if (!first) p.topMargin = dp(Ui.GAP);
+        } else {
+            p = new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f);
+            if (first) p.rightMargin = dp(Ui.GAP);
+        }
+        return p;
+    }
+
     private ScrollView buildProfilePage() {
+        final boolean bigFont = getResources().getConfiguration().fontScale >= 1.5f;
         ScrollView scroll = new ScrollView(this);
         scroll.setFillViewport(true);
 
         LinearLayout root = new LinearLayout(this);
         root.setOrientation(LinearLayout.VERTICAL);
-        root.setPadding(dp(16), dp(4), dp(16), dp(16));
+        root.setPadding(dp(Ui.SCREEN_PAD), dp(4), dp(Ui.SCREEN_PAD), dp(16));
 
         // аватарка с карандашом в правом верхнем углу: видно, что можно менять
         FrameLayout avatarBox = new FrameLayout(this);
         // поле вокруг круга: значок стоит в углу контейнера, поэтому не обрезается
         // и не наезжает на обводку аватарки
-        int boxSide = 172;           // вью 130 dp и по 21 dp поля вокруг
+        int boxSide = 152;           // вью 112 dp и поля вокруг: главная кнопка видна без прокрутки
         avatar = new AvatarView(this);
-        avatar.setClickable(true);
-        avatar.setOnClickListener(new View.OnClickListener() {
-            @Override public void onClick(View v) { pickAvatar(); }
-        });
-        FrameLayout.LayoutParams avP = new FrameLayout.LayoutParams(dp(130), dp(130));
+        // Действие «Сменить аватар» — только у карандаша (48 dp): сам круг
+        // не дублирует кнопку и не перехватывает касания.
+        avatar.setImportantForAccessibility(View.IMPORTANT_FOR_ACCESSIBILITY_NO);
+        FrameLayout.LayoutParams avP = new FrameLayout.LayoutParams(dp(112), dp(112));
         avP.gravity = Gravity.CENTER;
         avatarBox.addView(avatar, avP);
 
         EditBadge avatarPen = new EditBadge(this);
-        FrameLayout.LayoutParams penP = new FrameLayout.LayoutParams(dp(21), dp(21));
-        // значок сидит снаружи круга: отрицательные отступы выносят его за обводку
+        // D-16: карандаш 21 dp → цель касания 48 dp, значок 24 dp внутри.
+        View penBtn = Ui.iconButton(this, avatarPen, 24, "Сменить аватар",
+                new View.OnClickListener() {
+                    @Override public void onClick(View v) { pickAvatar(); }
+                });
+        FrameLayout.LayoutParams penP = new FrameLayout.LayoutParams(dp(Ui.TOUCH), dp(Ui.TOUCH));
         penP.gravity = Gravity.TOP | Gravity.RIGHT;
-        // ставим значок точно на угол круга, но снаружи: расстояние больше суммы радиусов
-        penP.rightMargin = dp(18);
-        penP.topMargin = dp(18);
-        avatarPen.setClickable(true);
-        avatarPen.setOnClickListener(new View.OnClickListener() {
-            @Override public void onClick(View v) { pickAvatar(); }
-        });
-        avatarBox.addView(avatarPen, penP);
+        penP.rightMargin = dp(6);
+        penP.topMargin = dp(6);
+        avatarBox.addView(penBtn, penP);
 
         LinearLayout.LayoutParams alp = new LinearLayout.LayoutParams(
                 dp(boxSide), dp(boxSide));
@@ -1955,16 +2359,27 @@ public class MainActivity extends Activity {
 
         LinearLayout nickRow = new LinearLayout(this);
         nickRow.setOrientation(LinearLayout.HORIZONTAL);
-        nickRow.setGravity(Gravity.TOP | Gravity.CENTER_HORIZONTAL);
+        // Замечание владельца: имя всегда по центру под аватаркой, а не у левого края.
+        // Группа «имя + карандаш» центрируется целиком, поэтому смена длины ника
+        // автоматически сохраняет центровку.
+        nickRow.setGravity(Gravity.CENTER);
         nickRow.setClickable(true);
+        nickRow.setContentDescription("Изменить имя");
+        nickRow.setMinimumHeight(dp(Ui.TOUCH));
+        nickRow.setPadding(dp(12), dp(4), dp(12), dp(4));
         nickRow.setOnClickListener(new View.OnClickListener() {
             @Override public void onClick(View v) { editNick(); }
         });
 
         nickView = new TextView(this);
-        nickView.setTextSize(19);
+        nickView.setTextSize(22);
         nickView.setTextColor(Theme.TEXT);
         nickView.setGravity(Gravity.CENTER);
+        // Невидимый отступ слева шириной с карандаш справа (19 + 6 dp):
+        // группа симметрична, поэтому сам ник стоит точно по центру экрана
+        // при любой длине имени.
+        View nickPad = new View(this);
+        nickRow.addView(nickPad, new LinearLayout.LayoutParams(dp(19) + dp(6), dp(1)));
         nickRow.addView(nickView);
 
         EditBadge nickPen = new EditBadge(this);
@@ -1980,14 +2395,14 @@ public class MainActivity extends Activity {
         root.addView(nickRow, nlp);
 
         rankView = new TextView(this);
-        rankView.setTextSize(12);
-        rankView.setTextColor(Theme.ACCENT_SOFT);
+        rankView.setTextSize(Ui.T_CAPTION);
+        rankView.setTextColor(Theme.TEXT);
         rankView.setGravity(Gravity.CENTER);
         root.addView(rankView);
 
         profSub = new TextView(this);
 
-        profSub.setTextSize(10);
+        profSub.setTextSize(Ui.T_CAPTION);
         profSub.setTextColor(Theme.FAINT);
         profSub.setGravity(Gravity.CENTER);
         LinearLayout.LayoutParams slp = new LinearLayout.LayoutParams(
@@ -1995,22 +2410,22 @@ public class MainActivity extends Activity {
         slp.topMargin = dp(4);
         root.addView(profSub, slp);
 
+        // R-05 / D-24: две смысловые группы с заголовками и одна главная кнопка.
+        root.addView(Ui.section(this, "Сад"));
+
         LinearLayout actions = new LinearLayout(this);
-        actions.setOrientation(LinearLayout.HORIZONTAL);
+        actions.setOrientation(bigFont ? LinearLayout.VERTICAL : LinearLayout.HORIZONTAL);
         LinearLayout.LayoutParams ap = new LinearLayout.LayoutParams(
                 ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT);
-        ap.topMargin = dp(12);
+        ap.topMargin = dp(4);
 
-        // два ряда по две кнопки: Магазин и Коллекция, под ними Инвентарь и Достижения
-        shopButton = outlined("Магазин");
+        shopButton = Ui.primary(this, "Магазин");
         shopButton.setOnClickListener(new View.OnClickListener() {
             @Override public void onClick(View v) {
                 startActivity(new Intent(MainActivity.this, ShopActivity.class));
             }
         });
-        LinearLayout.LayoutParams bp1 = new LinearLayout.LayoutParams(0, dp(46), 1f);
-        bp1.rightMargin = dp(10);
-        actions.addView(shopButton, bp1);
+        actions.addView(shopButton, profileBtnLp(bigFont, true));
 
         herbButton = outlined("Коллекция");
         herbButton.setOnClickListener(new View.OnClickListener() {
@@ -2018,24 +2433,22 @@ public class MainActivity extends Activity {
                 startActivity(new Intent(MainActivity.this, CollectionActivity.class));
             }
         });
-        actions.addView(herbButton, new LinearLayout.LayoutParams(0, dp(46), 1f));
+        actions.addView(herbButton, profileBtnLp(bigFont, false));
         root.addView(actions, ap);
 
         LinearLayout actions2 = new LinearLayout(this);
-        actions2.setOrientation(LinearLayout.HORIZONTAL);
+        actions2.setOrientation(bigFont ? LinearLayout.VERTICAL : LinearLayout.HORIZONTAL);
         LinearLayout.LayoutParams ap2 = new LinearLayout.LayoutParams(
                 ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT);
-        ap2.topMargin = dp(10);
+        ap2.topMargin = dp(8);
 
-        bagButton = outlined("Инвентарь");
+        bagButton = outlined("Сумка");
         bagButton.setOnClickListener(new View.OnClickListener() {
             @Override public void onClick(View v) {
-                startActivity(new Intent(MainActivity.this, InventoryActivity.class));
+                startActivity(new Intent(MainActivity.this, BagActivity.class));
             }
         });
-        LinearLayout.LayoutParams bp3 = new LinearLayout.LayoutParams(0, dp(46), 1f);
-        bp3.rightMargin = dp(10);
-        actions2.addView(bagButton, bp3);
+        actions2.addView(bagButton, profileBtnLp(bigFont, true));
 
         achButton = outlined("Достижения");
         achButton.setOnClickListener(new View.OnClickListener() {
@@ -2043,14 +2456,15 @@ public class MainActivity extends Activity {
                 startActivity(new Intent(MainActivity.this, AchievementsActivity.class));
             }
         });
-        actions2.addView(achButton, new LinearLayout.LayoutParams(0, dp(46), 1f));
+        actions2.addView(achButton, profileBtnLp(bigFont, false));
         root.addView(actions2, ap2);
-        // Друзья и рейтинги — сетевые экраны, отдельными карточками
+
+        root.addView(Ui.section(this, "Связь"));
         LinearLayout socialRow = new LinearLayout(this);
-        socialRow.setOrientation(LinearLayout.HORIZONTAL);
+        socialRow.setOrientation(bigFont ? LinearLayout.VERTICAL : LinearLayout.HORIZONTAL);
         LinearLayout.LayoutParams srp = new LinearLayout.LayoutParams(
                 ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT);
-        srp.topMargin = dp(10);
+        srp.topMargin = dp(4);
 
         Button rankButton = outlined("Рейтинги");
         rankButton.setOnClickListener(new View.OnClickListener() {
@@ -2058,9 +2472,7 @@ public class MainActivity extends Activity {
                 startActivity(new Intent(MainActivity.this, RankingActivity.class));
             }
         });
-        LinearLayout.LayoutParams rlp2 = new LinearLayout.LayoutParams(0, dp(46), 1f);
-        rlp2.rightMargin = dp(10);
-        socialRow.addView(rankButton, rlp2);
+        socialRow.addView(rankButton, profileBtnLp(bigFont, true));
 
         Button friendsButton = outlined("Друзья");
         friendsButton.setOnClickListener(new View.OnClickListener() {
@@ -2068,24 +2480,21 @@ public class MainActivity extends Activity {
                 startActivity(new Intent(MainActivity.this, FriendsActivity.class));
             }
         });
-        socialRow.addView(friendsButton, new LinearLayout.LayoutParams(0, dp(46), 1f));
+        socialRow.addView(friendsButton, profileBtnLp(bigFont, false));
         root.addView(socialRow, srp);
 
-
-        // Статистика шагов — отдельным экраном, чтобы главная вкладка осталась лёгкой
-        LinearLayout actions3 = new LinearLayout(this);
-        actions3.setOrientation(LinearLayout.HORIZONTAL);
-        LinearLayout.LayoutParams ap3 = new LinearLayout.LayoutParams(
-                ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT);
-        ap3.topMargin = dp(10);
-        Button statBtn = outlined("Статистика шагов");
+        // Главный акцент — на игровых разделах (Магазин), статистика — второстепенная.
+        Button statBtn = Ui.secondary(this, "Статистика шагов");
         statBtn.setOnClickListener(new View.OnClickListener() {
             @Override public void onClick(View v) {
                 startActivity(new Intent(MainActivity.this, StatsActivity.class));
             }
         });
-        actions3.addView(statBtn, new LinearLayout.LayoutParams(0, dp(46), 1f));
-        root.addView(actions3, ap3);
+        LinearLayout.LayoutParams sp = new LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT);
+        sp.topMargin = dp(20);
+        root.addView(statBtn, sp);
+
 
         // Медали в профиле не показываем: они живут в отдельном экране
         // «Достижения» (кнопка в ряду выше).
@@ -2096,11 +2505,11 @@ public class MainActivity extends Activity {
                 ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT);
         r1p.topMargin = dp(16);
 
-        statP = statCard(row1, "ОЧКИ", true);
+        statP = statCard(row1, "Очки", true);
         pointsCount = new CountUp(statP, new CountUp.Fmt() {
             @Override public String at(int v) { return String.valueOf(v); }
         });
-        statS = statCard(row1, "СЕРИЯ ПОЛИВОВ", false);
+        statS = statCard(row1, "Серия поливов", false);
         root.addView(row1, r1p);
 
         LinearLayout row2 = new LinearLayout(this);
@@ -2108,8 +2517,8 @@ public class MainActivity extends Activity {
         LinearLayout.LayoutParams r2p = new LinearLayout.LayoutParams(
                 ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT);
         r2p.topMargin = dp(8);
-        statW = statCard(row2, "ПОЛИТО", true);
-        statT = statCard(row2, "ШАГИ СЕГОДНЯ", false);
+        statW = statCard(row2, "Полито", true);
+        statT = statCard(row2, "Шаги сегодня", false);
         root.addView(row2, r2p);
 
         // серия шагов: дни подряд, когда набрана дневная норма
@@ -2118,18 +2527,18 @@ public class MainActivity extends Activity {
         LinearLayout.LayoutParams r3p = new LinearLayout.LayoutParams(
                 ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT);
         r3p.topMargin = dp(8);
-        statStepsStreak = statCard(row3, "СЕРИЯ АКТИВНОСТИ", true);
-        statNormDays = statCard(row3, "СЕРИЯ НОРМЫ", false);
+        statStepsStreak = statCard(row3, "Серия активности", true);
+        statNormDays = statCard(row3, "Серия нормы", false);
         root.addView(row3, r3p);
 
         LinearLayout details = new LinearLayout(this);
         details.setOrientation(LinearLayout.VERTICAL);
         GradientDrawable dbg = new GradientDrawable();
         dbg.setColor(Theme.SURFACE);
-        dbg.setCornerRadius(dp(22));
+        dbg.setCornerRadius(dp(Ui.R_MEDIUM));
         dbg.setStroke(dp(1), Theme.STROKE);
         details.setBackground(dbg);
-        details.setPadding(dp(14), dp(4), dp(14), dp(4));
+        details.setPadding(dp(16), dp(8), dp(16), dp(8));
         LinearLayout.LayoutParams dlp = new LinearLayout.LayoutParams(
                 ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT);
         dlp.topMargin = dp(14);
@@ -2143,7 +2552,7 @@ public class MainActivity extends Activity {
         root.addView(details, dlp);
 
         profAch = new TextView(this);
-        profAch.setTextSize(11);
+        profAch.setTextSize(Ui.T_CAPTION);
         profAch.setTextColor(Theme.MUTED);
         LinearLayout.LayoutParams alp2 = new LinearLayout.LayoutParams(
                 ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT);
@@ -2161,17 +2570,19 @@ public class MainActivity extends Activity {
         input.setInputType(InputType.TYPE_CLASS_NUMBER);
         input.setText(String.valueOf(game.goal));
         input.setTextColor(Theme.TEXT);
+        input.setContentDescription("Норма шагов в день, от 1 000 до 100 000");
 
-        new AlertDialog.Builder(this)
+        Ui.dialog(this)
                 .setTitle("Норма шагов в день")
-                .setMessage("От неё считается кольцо прогресса и процент.")
+                .setMessage("От неё считается кольцо прогресса и процент.\n"
+                        + "Можно поставить от 1 000 до 100 000 шагов.")
                 .setView(input)
                 .setPositiveButton("Сохранить", new DialogInterface.OnClickListener() {
                     @Override public void onClick(DialogInterface d, int w) {
                         try {
                             int g = Integer.parseInt(input.getText().toString().trim());
                             if (g >= 1000 && g <= 100000) {
-                                game.goal = g;
+                                game.setGoal(g);
                                 game.save(MainActivity.this);
                                 getSharedPreferences(Steps.PREFS, MODE_PRIVATE)
                                         .edit().putInt("goal", g).apply();
@@ -2191,7 +2602,7 @@ public class MainActivity extends Activity {
         input.setSelection(input.getText().length());
         input.setTextColor(Theme.TEXT);
 
-        new AlertDialog.Builder(this)
+        Ui.dialog(this)
                 .setTitle("Ник игрока")
                 .setView(input)
                 .setPositiveButton("Сохранить", new DialogInterface.OnClickListener() {
@@ -2202,6 +2613,8 @@ public class MainActivity extends Activity {
                         game.nick = n;
                         game.save(MainActivity.this);
                         refreshProfile();
+                        lastPushAt = 0;
+                        pushScoreToCloud();
                     }
                 })
                 .setNegativeButton("Отмена", null)
@@ -2211,10 +2624,13 @@ public class MainActivity extends Activity {
     private void pickAvatar() {
         LinearLayout box = new LinearLayout(this);
         box.setOrientation(LinearLayout.VERTICAL);
-        box.setPadding(dp(16), dp(12), dp(16), dp(4));
+        // Горизонтальные поля уже даёт карточка диалога (24 dp) и его внешняя рамка (12 dp).
+        // Раньше здесь были ещё 16 dp с каждой стороны — сетка из 4 колонок не помещалась,
+        // и четвёртый столбец аватаров обрезался справа.
+        box.setPadding(0, dp(12), 0, dp(4));
 
-        final AlertDialog[] holder = new AlertDialog[1];
-        AlertDialog.Builder builder = new AlertDialog.Builder(this);
+        final UiDialog[] holder = new UiDialog[1];
+        UiDialog.Builder builder = Ui.dialog(this);
         builder.setTitle("Аватар");
 
         int current = game.avatarImage;
@@ -2223,9 +2639,14 @@ public class MainActivity extends Activity {
         ScrollView scroller = new ScrollView(this);
         LinearLayout grid = new LinearLayout(this);
         grid.setOrientation(LinearLayout.VERTICAL);
+        grid.setGravity(Gravity.CENTER_HORIZONTAL);
         scroller.addView(grid);
 
         final int cols = 4;
+        final int gap = dp(10);
+        // Доступная ширина = экран минус внешняя рамка диалога (12 dp) и поля карточки (24 dp).
+        int avail = getResources().getDisplayMetrics().widthPixels - dp(12 * 2 + 24 * 2);
+        final int cell = Math.min(dp(63), Math.max(1, (avail - gap * (cols - 1)) / cols));
         for (int i = 0; i < AvatarView.artCount(); i++) {
             if (i % cols == 0) {
                 LinearLayout row = new LinearLayout(this);
@@ -2241,6 +2662,7 @@ public class MainActivity extends Activity {
             AvatarView v = new AvatarView(this);
             v.setArtIndex(index);
             v.setNick("preview");
+            v.setContentDescription("Аватар " + (index + 1));
 
             GradientDrawable sel = new GradientDrawable();
             sel.setShape(GradientDrawable.OVAL);
@@ -2248,7 +2670,7 @@ public class MainActivity extends Activity {
             if (index == current) sel.setStroke(dp(2), Theme.ACCENT);
             // рамка выбора обводит сам круг аватара, а не всю вью: в AvatarView
             // круг занимает 0.89 от половины, значит по краям остаётся запас
-            int inset = Math.round(dp(63) * (1f - 0.89f) / 2f);
+            int inset = Math.round(cell * (1f - 0.89f) / 2f);
             v.setBackground(new android.graphics.drawable.InsetDrawable(sel,
                     inset, inset, inset, inset));
 
@@ -2263,17 +2685,18 @@ public class MainActivity extends Activity {
                 }
             });
 
-            LinearLayout.LayoutParams vp = new LinearLayout.LayoutParams(dp(63), dp(63));
-            vp.rightMargin = dp(10);
+            LinearLayout.LayoutParams vp = new LinearLayout.LayoutParams(cell, cell);
+            if (i % cols != cols - 1) vp.rightMargin = gap;
             row.addView(v, vp);
         }
 
+        // Пять полных рядов без обрезанного снизу ряда; остальные — прокруткой.
         LinearLayout.LayoutParams sp = new LinearLayout.LayoutParams(
-                ViewGroup.LayoutParams.MATCH_PARENT, dp(320));
+                ViewGroup.LayoutParams.MATCH_PARENT, 5 * (cell + dp(8)));
         box.addView(scroller, sp);
 
         LinearLayout actions = new LinearLayout(this);
-        actions.setOrientation(LinearLayout.HORIZONTAL);
+        actions.setOrientation(LinearLayout.VERTICAL);
         LinearLayout.LayoutParams ap = new LinearLayout.LayoutParams(
                 ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT);
         ap.topMargin = dp(6);
@@ -2285,9 +2708,8 @@ public class MainActivity extends Activity {
                 pickPhoto();
             }
         });
-        LinearLayout.LayoutParams pbp = new LinearLayout.LayoutParams(0, dp(46), 1f);
-        pbp.rightMargin = dp(8);
-        actions.addView(photoBtn, pbp);
+        actions.addView(photoBtn, new LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT, dp(Ui.TOUCH)));
 
         Button clearBtn = outlined("Убрать фото");
         clearBtn.setOnClickListener(new View.OnClickListener() {
@@ -2296,7 +2718,10 @@ public class MainActivity extends Activity {
                 if (holder[0] != null) holder[0].dismiss();
             }
         });
-        actions.addView(clearBtn, new LinearLayout.LayoutParams(0, dp(46), 1f));
+        LinearLayout.LayoutParams cbp = new LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT, dp(Ui.TOUCH));
+        cbp.topMargin = dp(Ui.GAP);
+        actions.addView(clearBtn, cbp);
         box.addView(actions, ap);
 
         builder.setView(box);
@@ -2313,14 +2738,14 @@ public class MainActivity extends Activity {
 
         TextView l = new TextView(this);
         l.setText(label);
-        l.setTextSize(11);
+        l.setTextSize(Ui.T_CAPTION);
         l.setTextColor(Theme.MUTED);
         row.addView(l, new LinearLayout.LayoutParams(0,
                 ViewGroup.LayoutParams.WRAP_CONTENT, 1f));
 
         TextView v = new TextView(this);
         v.setText("—");
-        v.setTextSize(12);
+        v.setTextSize(Ui.T_BODY);
         v.setTextColor(Theme.TEXT);
         row.addView(v);
 
@@ -2338,14 +2763,7 @@ public class MainActivity extends Activity {
     }
 
     private String fmt(int n) {
-        StringBuilder sb = new StringBuilder();
-        String s = String.valueOf(n);
-        int c = 0;
-        for (int i = s.length() - 1; i >= 0; i--) {
-            sb.append(s.charAt(i));
-            if (++c % 3 == 0 && i > 0) sb.append(' ');
-        }
-        return sb.reverse().toString();
+        return Ui.num(n);
     }
 
     private void loadAvatar() {
@@ -2388,9 +2806,9 @@ public class MainActivity extends Activity {
             Intent any = new Intent(Intent.ACTION_GET_CONTENT);
             any.addCategory(Intent.CATEGORY_OPENABLE);
             any.setType("image/*");
-            startActivityForResult(Intent.createChooser(any, "Выберите фото"), 200);
+            startActivityForResult(Intent.createChooser(any, "Выбери фото"), 200);
         } catch (Exception e) {
-            Toast.makeText(this, "Галерея недоступна", Toast.LENGTH_SHORT).show();
+            Toast.makeText(this, "Не удалось открыть галерею. Попробуй ещё раз.", Toast.LENGTH_SHORT).show();
         }
     }
 
@@ -2406,6 +2824,7 @@ public class MainActivity extends Activity {
     @Override
     protected void onActivityResult(int req, int res, Intent data) {
         super.onActivityResult(req, res, data);
+        if (Postcard.onSaveResult(this, req, res, data)) return;
         if (req != 200 || res != RESULT_OK || data == null || data.getData() == null) return;
         try {
             android.net.Uri uri = data.getData();
@@ -2426,7 +2845,7 @@ public class MainActivity extends Activity {
             if (in != null) in.close();
 
             if (bm == null) {
-                Toast.makeText(this, "Не удалось прочитать фото", Toast.LENGTH_SHORT).show();
+                Toast.makeText(this, "Не удалось прочитать фото. Выбери другой файл.", Toast.LENGTH_SHORT).show();
                 return;
             }
 
@@ -2440,7 +2859,7 @@ public class MainActivity extends Activity {
             refreshProfile();
             Toast.makeText(this, "Фото установлено", Toast.LENGTH_SHORT).show();
         } catch (Exception e) {
-            Toast.makeText(this, "Ошибка: " + e.getClass().getSimpleName(), Toast.LENGTH_SHORT).show();
+            Toast.makeText(this, "Не удалось установить фото. Попробуй ещё раз.", Toast.LENGTH_SHORT).show();
         }
     }
 
@@ -2476,7 +2895,7 @@ public class MainActivity extends Activity {
         if (goalButton != null) goalButton.setText("Норма шагов в день: " + fmt(game.goal));
         if (shopButton != null) shopButton.setText("Магазин");
         if (herbButton != null) herbButton.setText("Коллекция");
-        if (bagButton != null) bagButton.setText("Инвентарь");
+        if (bagButton != null) bagButton.setText("Сумка");
 
         int days = Math.max(1, game.daysInGarden());
 
@@ -2541,21 +2960,13 @@ public class MainActivity extends Activity {
         caption.setPadding(0, dp(8), 0, 0);
         box.addView(caption);
 
-        new AlertDialog.Builder(this)
+        Ui.dialog(this)
                 .setTitle("Цветок собран")
                 .setView(box)
-                .setPositiveButton("Сохранить в галерею", new DialogInterface.OnClickListener() {
+                .setPositiveButton("В галерею", new DialogInterface.OnClickListener() {
                     @Override public void onClick(DialogInterface d, int w) {
                         Bitmap full = Postcard.render(MainActivity.this, card);
-                        java.io.File f = Postcard.save(MainActivity.this, full, card.name);
-                        if (f != null) {
-                            Toast.makeText(MainActivity.this,
-                                    "Сохранено: Pictures/Сад/" + f.getName(),
-                                    Toast.LENGTH_LONG).show();
-                        } else {
-                            Toast.makeText(MainActivity.this, "Не удалось сохранить",
-                                    Toast.LENGTH_SHORT).show();
-                        }
+                        Postcard.saveToGalleryWithToast(MainActivity.this, full, card.name);
                     }
                 })
                 .setNegativeButton("Позже", null)
@@ -2717,9 +3128,9 @@ public class MainActivity extends Activity {
             if (am != null && !am.canScheduleExactAlarms()) {
                 if (!p.getBoolean("asked_exact_alarm", false)) {
                     p.edit().putBoolean("asked_exact_alarm", true).apply();
-                    new AlertDialog.Builder(this)
+                    Ui.dialog(this)
                             .setTitle("Точные будильники")
-                            .setMessage("Чтобы шаги разделялись ровно в полночь, разрешите "
+                            .setMessage("Чтобы шаги разделялись ровно в полночь, разреши "
                                     + "приложению точные будильники. Без этого полночный замер "
                                     + "может задержаться на час, и вечерние шаги уйдут в следующий день.")
                             .setPositiveButton("Разрешить", new DialogInterface.OnClickListener() {
@@ -2741,10 +3152,10 @@ public class MainActivity extends Activity {
         if (pm != null && !pm.isIgnoringBatteryOptimizations(getPackageName())
                 && !p.getBoolean("asked_battery_free", false)) {
             p.edit().putBoolean("asked_battery_free", true).apply();
-            new AlertDialog.Builder(this)
+            Ui.dialog(this)
                     .setTitle("Экономия батареи")
                     .setMessage("Чтобы будильники не засыпали вместе с телефоном, "
-                            + "откройте список приложений, найдите ШагоСад и выберите «Без ограничений» "
+                            + "открой список приложений, найди ШагоСад и выбери «Без ограничений» "
                             + "(на разных телефонах — «Не ограничивать»).")
                     .setPositiveButton("Открыть", new DialogInterface.OnClickListener() {
                         @Override public void onClick(DialogInterface d, int w) {
@@ -2817,4 +3228,3 @@ public class MainActivity extends Activity {
         refreshAll();
     }
 }
-

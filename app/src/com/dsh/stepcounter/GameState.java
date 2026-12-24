@@ -28,7 +28,7 @@ public class GameState {
     public static final int SPECIES_COUNT = Species.COUNT;
 
     /**
-     * Купленные редкие семечки ждут посадки в инвентаре: номер вида → сколько штук.
+     * Купленные редкие семечки ждут посадки в сумке: номер вида → сколько штук.
      * В сад сами не сажаются — человек сам решает, когда освободится грядка.
      */
     public final java.util.LinkedHashMap<Integer, Integer> rareSeeds = new java.util.LinkedHashMap<>();
@@ -39,15 +39,15 @@ public class GameState {
      */
     public final java.util.LinkedHashSet<Integer> rareBought = new java.util.LinkedHashSet<>();
 
-    /** Пустая грядка: можно посадить редкое семечко из инвентаря. */
+    /** Пустая грядка: можно посадить редкое семечко из сумки. */
     public boolean plotEmpty() {
         return !withered && weeds == 0 && stage[0] == 0;
     }
 
     /**
-     * Купить редкое семечко: оно уходит в инвентарь и ждёт посадки.
+     * Купить редкое семечко: оно уходит в сумку и ждёт посадки.
      * Раньше семечко клали в невидимую очередь (`rareQueue`) и сажали сами —
-     * из-за этого в магазине карточка оставалась, а в инвентаре семечка не было.
+     * из-за этого в магазине карточка оставалась, а в сумке семечка не было.
      */
     public boolean buyRareSeed(int speciesId) {
         if (!Rare.isRare(speciesId)) return false;
@@ -56,13 +56,13 @@ public class GameState {
         return true;
     }
 
-    /** Сколько таких семечек лежит в инвентаре. */
+    /** Сколько таких семечек лежит в сумке. */
     public int rareSeedCount(int speciesId) {
         Integer n = rareSeeds.get(speciesId);
         return n == null ? 0 : n.intValue();
     }
 
-    /** Всего редких семечек в инвентаре. */
+    /** Всего редких семечек в сумке. */
     public int rareSeedsTotal() {
         int sum = 0;
         for (Integer n : rareSeeds.values()) if (n != null) sum += n.intValue();
@@ -75,8 +75,8 @@ public class GameState {
     }
 
     /**
-     * Посадить редкое семечко из инвентаря. Возвращает true, если получилось:
-     * грядка должна быть свободной, а семечко — лежать в инвентаре.
+     * Посадить редкое семечко из сумки. Возвращает true, если получилось:
+     * грядка должна быть свободной, а семечко — лежать в сумке.
      */
     public boolean plantRareSeed(int speciesId) {
         if (!Rare.isRare(speciesId) || !plotEmpty() || rareSeedCount(speciesId) <= 0) return false;
@@ -125,6 +125,12 @@ public class GameState {
     public int eventStage = 0;
     public boolean eventCard = false;
 
+    // ---- ивент «Танки» к 23 февраля 2027: пройденные уровни и награда ----
+    /** Сколько уровней «Танков» пройдено (0…10). */
+    public int tankLevel = 0;
+    /** Открытка к 23 февраля получена (приз за все 10 уровней). */
+    public boolean tankCard = false;
+
     // ---- новогодний ивент: адвент-календарь и украшенная ёлка ----
     /** Какие окошки адвента открыты: бит (day-1) = 1. */
     public int nyMask = 0;
@@ -168,11 +174,11 @@ public class GameState {
     public int weeds = 0;
     /** Цветок засох: ни полить, ни собрать, нужна лопата. */
     public boolean withered = false;
-    /** Инвентарь: тяпки и лопаты. */
+    /** Сумка: тяпки и лопаты. */
     public int hoes = 0;
     public int shovels = 0;
     /**
-     * Садовники в инвентаре. Применённый садовник замораживает текущий день
+     * Садовники в сумке. Применённый садовник замораживает текущий день
      * до полуночи, а на следующий день даёт бонус: шаги считаются вдвое
      * для закрытия нормы (статистика и вода при этом настоящие).
      */
@@ -232,6 +238,21 @@ public class GameState {
                 "С Днём народного единства! Пусть в саду и в жизни будет мир, тепло и много цветов.");
     }
 
+    /**
+     * Награда за все 10 уровней «Танков» к 23 февраля: открытка и семечко
+     * «Февральской розы» в сумку. Выдаётся один раз; повторно только выставляет прогресс.
+     */
+    public boolean awardTank() {
+        boolean first = !tankCard;
+        tankCard = true;
+        if (tankLevel < TankEvent.LEVELS) tankLevel = TankEvent.LEVELS;
+        if (first) {
+            rareBought.add(Rare.FEB);
+            rareSeeds.put(Rare.FEB, rareSeedCount(Rare.FEB) + 1);
+        }
+        return first;
+    }
+
     public int[] stage = new int[PLOTS];
     public int[] species = new int[PLOTS];
 
@@ -240,8 +261,30 @@ public class GameState {
     public int stepsAtWater = 0;
     public int waterProgress = 0;
     public int stepsMark = 0;
+    /** Цена шагов за лейку в waterDay: 1000… или -1, если цветок был засох. */
+    public int waterPay = 0;
 
     private static final String FILE = "garden.json";
+    /** Последнее успешно сохранённое состояние: из него поднимаем сад при порче файла. */
+    private static final String BACKUP_FILE = "garden.backup.json";
+    /** Поколение данных: сброс/восстановление увеличивают его, устаревшие объекты не сохраняются. */
+    private static final java.util.concurrent.atomic.AtomicLong EPOCH =
+            new java.util.concurrent.atomic.AtomicLong();
+    /** Один замок на чтение/запись/сброс сада: старый объект не может проскочить между проверкой и записью. */
+    private static final Object DATA_LOCK = new Object();
+    static Object dataLock() { return DATA_LOCK; }
+    /** Только для текущего запуска: что случилось при чтении файла. */
+    public boolean recoveredFromBackup = false;
+    public boolean recoveryFailed = false;
+    private transient long epoch = EPOCH.get();
+
+    /** Объект создан в актуальном поколении данных (не устарел после сброса/восстановления)? */
+    public boolean isCurrent() { return epoch == EPOCH.get(); }
+
+    /** Закрыть окно гонки при восстановлении копии: фоновые копии старого сада больше не сохранятся. */
+    public static void invalidateOtherInstances() {
+        synchronized (DATA_LOCK) { EPOCH.incrementAndGet(); }
+    }
 
     /** Уровень считается от заработанного за всё время, а не от остатка. */
     public static int level(int earnedPoints) { return 1 + earnedPoints / 100; }
@@ -256,7 +299,63 @@ public class GameState {
 
     // ---------------- загрузка/сохранение ----------------
 
+    private static String readText(File f) {
+        if (f == null || !f.exists()) return null;
+        BufferedReader r = null;
+        try {
+            r = new BufferedReader(new FileReader(f));
+            StringBuilder sb = new StringBuilder();
+            String line;
+            while ((line = r.readLine()) != null) sb.append(line);
+            return sb.toString();
+        } catch (Exception e) {
+            return null;
+        } finally {
+            try { if (r != null) r.close(); } catch (Exception ignored) { }
+        }
+    }
+
+    /**
+     * Битый garden.json не обнуляем молча: сохраняем повреждённый файл отдельно,
+     * пробуем последнюю резервную копию и только при её отсутствии начинаем новый сад.
+     */
+    private static GameState recoverCorrupt(Context ctx, File f) {
+        String raw = readText(f);
+        if (raw != null && !raw.isEmpty()) {
+            File bad = new File(ctx.getFilesDir(),
+                    "garden.corrupt-" + System.currentTimeMillis() + ".json");
+            Steps.writeAtomically(bad, raw);
+        }
+        String backup = readText(new File(ctx.getFilesDir(), BACKUP_FILE));
+        boolean backupValid = false;
+        if (backup != null && !backup.isEmpty()) {
+            try {
+                new JSONObject(backup);
+                backupValid = true;
+            } catch (Exception ignored) { }
+        }
+        if (backupValid && Steps.writeAtomically(f, backup)) {
+            GameState g = load(ctx, false);
+            if (!g.recoveryFailed) g.recoveredFromBackup = true;
+            return g;
+        }
+        GameState g = new GameState();
+        g.stage[0] = 0;
+        g.species[0] = 0;
+        g.refreshDaily(Steps.today());
+        g.recoveryFailed = true;
+        return g;
+    }
+
     public static GameState load(Context ctx) {
+        return load(ctx, true);
+    }
+
+    private static GameState load(Context ctx, boolean allowRecovery) {
+        synchronized (DATA_LOCK) { return loadLocked(ctx, allowRecovery); }
+    }
+
+    private static GameState loadLocked(Context ctx, boolean allowRecovery) {
         GameState g = new GameState();
         File f = new File(ctx.getFilesDir(), FILE);
         if (!f.exists()) {
@@ -275,6 +374,14 @@ public class GameState {
             JSONObject o = new JSONObject(sb.toString());
 
             g.water = o.optInt("water", 0);
+            // Эти поля раньше терялись при каждой загрузке: норма сбрасывалась
+            // на 10 000, серия поливов и счётчики поливов обнулялись.
+            g.goal = Math.max(1000, Math.min(100000, o.optInt("goal", 10000)));
+            g.streak = o.optInt("streak", 0);
+            g.bestStreak = o.optInt("bestStreak", 0);
+            g.lastWaterDay = o.optString("lastWaterDay", "");
+            g.wateredToday = o.optInt("wateredToday", 0);
+            g.wateredTotal = o.optInt("wateredTotal", 0);
         g.sex = o.optInt("sex", 0);
             g.points = o.optInt("points", 0);
             g.earned = o.optInt("earned", -1);
@@ -285,7 +392,9 @@ public class GameState {
         g.eventSeed = o.optBoolean("evSeed", false);
         g.eventStage = o.optInt("evStage", 0);
         g.eventCard = o.optBoolean("evCard", false);
-        // редкие семечки: новый формат — инвентарь {вид: сколько} и список покупок
+        g.tankLevel = Math.max(0, Math.min(TankEvent.LEVELS, o.optInt("tankLevel", 0)));
+        g.tankCard = o.optBoolean("tankCard", false);
+        // редкие семечки: новый формат — сумка {вид: сколько} и список покупок
         g.rareSeeds.clear();
         g.rareBought.clear();
         org.json.JSONArray rs = o.optJSONArray("rareSeeds");
@@ -376,6 +485,7 @@ public class GameState {
             g.stepsAtWater = o.optInt("stepsAtWater", 0);
             g.waterProgress = o.optInt("waterProgress", -1);
             g.stepsMark = o.optInt("stepsMark", -1);
+            g.waterPay = o.optInt("waterPay", 0);
             g.nick = o.optString("nick", "");
             g.avatarImage = o.optInt("avatarImage", -1);
         g.avatarStyle = o.optInt("avatarStyle", 0);
@@ -407,14 +517,13 @@ public class GameState {
             g.stepsCacheDay = o.optString("stepsCacheDay", "");
             g.gameVersion = o.optInt("gameVersion", 0);
 
-            // Прогресс до лейки привязан к дню. Если кэш шагов остался от другого
-            // дня, остаток «до лейки» устарел — иначе получалось «шагов сегодня 0,
-            // а до лейки 165»: число тянулось со вчерашнего вечера.
+            // Кэш шагов вчерашнего дня не считаем сегодняшними шагами. Воду за
+            // прошедшие дни закрывает syncSteps по журналу, поэтому waterDay,
+            // stepsMark и waterProgress здесь не трогаем — иначе вода пропадала бы
+            // у тех, кто не открывал приложение в день прогулки.
             if (!g.stepsCacheDay.equals(Steps.today())) {
-                g.waterProgress = 0;
-                g.stepsMark = 0;
-                g.waterDay = "";
                 g.stepsCache = 0;
+                g.stepsCacheDay = Steps.today();
             }
 
             JSONArray cd = o.optJSONArray("cards");
@@ -452,7 +561,15 @@ public class GameState {
                 if (!g.unlockedOn.containsKey(id)) g.unlockedOn.put(id, Steps.today());
             }
         } catch (Exception ignored) {
-            for (int i = 0; i < PLOTS; i++) { g.stage[i] = 0; g.species[i] = i % 5; }
+            if (!allowRecovery) {
+                GameState bad = new GameState();
+                bad.stage[0] = 0;
+                bad.species[0] = 0;
+                bad.refreshDaily(Steps.today());
+                bad.recoveryFailed = true;
+                return bad;
+            }
+            return recoverCorrupt(ctx, f);
         } finally {
             try { if (r != null) r.close(); } catch (Exception ignored) { }
         }
@@ -504,8 +621,14 @@ public class GameState {
         save(ctx);
     }
 
-    /** Обнулить игровой прогресс, сохранив ник и аватар. */
+    /** Обнулить игровой прогресс, сохранив норму и настройки. */
     public void resetProgress() {
+        synchronized (DATA_LOCK) { resetProgressLocked(); }
+    }
+
+    private void resetProgressLocked() {
+        // Новое поколение: старые объекты сада в фоновых потоках/колбэках уже не смогут сохраниться.
+        epoch = EPOCH.incrementAndGet();
         water = 0;
         sex = 0;
         points = 0;
@@ -526,6 +649,8 @@ public class GameState {
         eventSeed = false;
         eventStage = 0;
         eventCard = false;
+        tankLevel = 0;
+        tankCard = false;
         rareSeeds.clear();
         rareBought.clear();
         nyMask = 0;
@@ -538,6 +663,16 @@ public class GameState {
         bestDay = 0;
         stepsCache = 0;
         stepsCacheDay = "";
+        flowersCollected = 0;
+        flowersWeek = 0;
+        flowersMonth = 0;
+        flowersWeekTag = "";
+        flowersMonthTag = "";
+        checkDay = "";
+        avatarLastArt = 0;
+        q1Target = questTarget(goal);
+        q4Target = questTargetPercent(goal, 50);
+        q5Target = questTargetPercent(goal, 20);
         waterDay = "";
         stepsAtWater = 0;
         questDay = 0;
@@ -697,6 +832,11 @@ public class GameState {
     }
 
     public void save(Context ctx) {
+        synchronized (DATA_LOCK) { saveLocked(ctx); }
+    }
+
+    private void saveLocked(Context ctx) {
+        if (!isCurrent()) return;   // устаревшая копия не должна затирать новый сад после сброса
         try {
             JSONObject o = new JSONObject();
             o.put("water", water);
@@ -704,7 +844,9 @@ public class GameState {
         o.put("evSeed", eventSeed);
         o.put("evStage", eventStage);
         o.put("evCard", eventCard);
-        // редкие семечки лежат в инвентаре: {вид: сколько} + список уже купленных
+        o.put("tankLevel", tankLevel);
+        o.put("tankCard", tankCard);
+        // редкие семечки лежат в сумке: {вид: сколько} + список уже купленных
         org.json.JSONArray rsOut = new org.json.JSONArray();
         for (java.util.Map.Entry<Integer, Integer> e : rareSeeds.entrySet()) {
             org.json.JSONObject item = new org.json.JSONObject();
@@ -746,6 +888,7 @@ public class GameState {
             o.put("stepsAtWater", stepsAtWater);
             o.put("waterProgress", waterProgress);
             o.put("stepsMark", stepsMark);
+            o.put("waterPay", waterPay);
             o.put("nick", nick);
             o.put("avatarImage", avatarImage);
         o.put("avatarStyle", avatarStyle);
@@ -798,7 +941,12 @@ public class GameState {
 
             // атомарно: сначала «.tmp», потом переименование — прогресс не пострадает,
             // если процесс убьют посреди записи
-            Steps.writeAtomically(new File(ctx.getFilesDir(), FILE), o.toString());
+            String text = o.toString();
+            if (Steps.writeAtomically(new File(ctx.getFilesDir(), FILE), text)) {
+                // Резервная копия — ровно то же успешное состояние. При порче
+                // основного файла load() поднимет сад отсюда, а не обнулит его.
+                Steps.writeAtomically(new File(ctx.getFilesDir(), BACKUP_FILE), text);
+            }
         } catch (Exception ignored) { }
     }
 
@@ -826,15 +974,6 @@ public class GameState {
             weekStart = wk;
             weekFlowers = 0;
             q3Claimed = 0;   // недельное задание можно забрать снова
-        }
-        if (!today.equals(waterDay)) {
-            waterDay = today;
-            stepsAtWater = 0;
-            // Прогресс до следующей лейки считается заново каждый день. Раньше
-            // здесь менялся только waterDay, а waterProgress тянулся со вчера:
-            // получалось «шагов сегодня 0, а до лейки 165».
-            waterProgress = 0;
-            stepsMark = 0;
         }
     }
 
@@ -885,6 +1024,7 @@ public class GameState {
             waterDay = today;
             stepsMark = 0;      // за сегодня ещё ничего не начислено
             waterProgress = 0;
+            waterPay = 0;
         }
 
         // Запущенный сад платит меньше: с сорняками лейка копится вдвое дольше,
@@ -893,6 +1033,7 @@ public class GameState {
         if (factor == 0) {
             stepsMark = stepsToday;   // шаги уходят только в статистику
             waterProgress = 0;
+            waterPay = -1;            // в этот день вода не копилась (цветок засох)
         } else {
             int pay = Math.max(1, cost * factor);
             // если остался «хвост» от старой версии — выравниваем по целым лейкам
@@ -907,10 +1048,16 @@ public class GameState {
                 stepsMark += add * pay;
             }
             waterProgress = Math.max(0, Math.min(pay - 1, stepsToday - stepsMark));
+            waterPay = pay;
         }
 
         if (today.equals(stepsCacheDay)) {
             if (stepsToday > stepsCache) totalSteps += stepsToday - stepsCache;
+        } else if (stepsCacheDay == null || stepsCacheDay.isEmpty()
+                || today.compareTo(stepsCacheDay) > 0) {
+            // Первая синхронизация нового дня: вчерашний кэш уже учтён в totalSteps,
+            // а сегодняшние шаги ещё нет. Раньше они терялись целиком до второго замера.
+            totalSteps += Math.max(0, stepsToday);
         }
         stepsCache = stepsToday;
         stepsCacheDay = today;
@@ -920,6 +1067,74 @@ public class GameState {
         if (stepsToday > q5Done) q5Done = Math.min(stepsToday, q5Target);
         questsClaimed();   // задание по шагам закрывается сразу, без полива
         return true;
+    }
+
+    /**
+     * Начислить воду за сегодня и закрыть прошедшие дни по журналу шагов.
+     *
+     * Раньше вода считалась только при открытом главном экране и только за
+     * сегодняшние шаги. Если человек гулял вчера, а приложение не открыл,
+     * вчерашние шаги не превращались в лейки, а ночью сбрасывались вместе с
+     * waterProgress — вода пропадала. Теперь при каждом обновлении шагов
+     * прошлые дни догоняются: текущий отслеживаемый день — по цене, что
+     * действовала вчера (waterPay), а целиком пропущенные дни — по обычной.
+     */
+    public boolean syncSteps(Context ctx, String today, int stepsToday) {
+        settlePastWater(ctx, today);
+        return syncSteps(today, stepsToday);
+    }
+
+    private void settlePastWater(Context ctx, String today) {
+        if (waterDay == null || waterDay.isEmpty()) {
+            waterDay = today;
+            stepsMark = 0;
+            waterProgress = 0;
+            waterPay = 0;
+            return;
+        }
+        if (waterDay.compareTo(today) > 0) {   // часы сбились назад — не начисляем дважды
+            waterDay = today;
+            stepsMark = 0;
+            waterProgress = 0;
+            waterPay = 0;
+            return;
+        }
+        if (waterDay.equals(today)) return;
+
+        LinkedHashMap<String, Integer> days = Steps.mergedDays(ctx);
+        int cost = Math.max(1, stepCost());
+        String tracked = waterDay;
+        String d = tracked;
+        for (int guard = 0; d.compareTo(today) < 0 && guard < 400; guard++) {
+            Integer v = days.get(d);
+            int full = v == null ? 0 : Math.max(0, v);
+            int already;
+            int pay;
+            if (d.equals(tracked)) {
+                already = Math.min(Math.max(0, stepsMark), full);
+                if (waterPay < 0) {
+                    pay = 0;              // день засохшего цветка — без воды
+                } else if (waterPay > 0) {
+                    pay = waterPay;
+                } else {
+                    int pen = waterPenalty();
+                    pay = pen > 0 ? cost * pen : 0;
+                }
+            } else {
+                // день, в который приложение вообще не открывали: цена обычная
+                already = 0;
+                pay = cost;
+            }
+            if (pay > 0) {
+                int add = Math.max(0, full - already) / pay;
+                if (add > 0) water += add;
+            }
+            d = shiftDay(d, 1);
+        }
+        waterDay = today;
+        stepsMark = 0;
+        waterProgress = 0;
+        waterPay = 0;
     }
 
     /** Сколько шагов осталось до следующей лейки. */
@@ -970,6 +1185,29 @@ public class GameState {
         return true;
     }
 
+    /**
+     * Сосед помог выполоть сорняк: снимаем до n сорняков без тяпки.
+     * Возвращает, сколько сорняков срезали (для показа и сохранения).
+     */
+    public int applyHelp(int n) {
+        if (n <= 0 || weeds <= 0 || withered) return 0;
+        int cut = Math.min(n, weeds);
+        weeds -= cut;
+        if (weeds == 0) neglect = 0;
+        return cut;
+    }
+
+    /**
+     * Помочь соседу: тратим одну тяпку и получаем одну лейку.
+     * Сорняк в чужом саду снимает сервер, здесь только награда помощнику.
+     */
+    public boolean helpNeighbour() {
+        if (hoes <= 0) return false;
+        hoes--;
+        water++;
+        return true;
+    }
+
     /** Перекопать засохший цветок лопатой: тот же вид начинает расти из семени. */
     public boolean digUp() {
         if (!withered || shovels <= 0) return false;
@@ -1008,7 +1246,7 @@ public class GameState {
 
     /**
      * Применить садовника: заморозить текущий день до полуночи.
-     * Садовник уходит из инвентаря, следующий день получает бонус ×2 к норме.
+     * Садовник уходит из сумки, следующий день получает бонус ×2 к норме.
      */
     public boolean applyGardener() {
         if (gardeners <= 0) return false;
@@ -1180,7 +1418,7 @@ public class GameState {
                 rare ? Rare.wish(sp) : Species.wish(sp)));
 
         stage[0] = 0;
-        // редкие семечки больше не подставляются сами: они ждут в инвентаре,
+        // редкие семечки больше не подставляются сами: они ждут в сумке,
         // пока человек сам не посадит их на свободную грядку
         species[0] = nextSpecies();
         questsClaimed();   // задания по цветку и неделе закрываются сразу
@@ -1274,4 +1512,3 @@ public class GameState {
         return new ArrayList<>(bloomed);
     }
 }
-
